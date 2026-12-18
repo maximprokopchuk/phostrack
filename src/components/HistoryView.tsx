@@ -4,6 +4,7 @@ import { format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { motion, AnimatePresence } from 'motion/react';
 import { History, ChevronDown, ChevronUp, Utensils, Droplets, CalendarCheck } from 'lucide-react';
+import { DiaryExport } from './DiaryExport';
 
 interface HistoryViewProps {
   dayHistory: DayRecord[];
@@ -11,6 +12,14 @@ interface HistoryViewProps {
 
 export const HistoryView: React.FC<HistoryViewProps> = ({ dayHistory }) => {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  const [exportOpen, setExportOpen] = useState(false);
+
+  if (exportOpen) return <DiaryExport history={dayHistory} onClose={() => setExportOpen(false)} />;
+
+  const exportButton = <button onClick={() => setExportOpen(true)} className="w-full mb-5 glass-card rounded-2xl p-4 text-left border-emerald-800/60 hover:bg-slate-800">
+    <span className="block font-bold text-emerald-400">Скачать дневник в PDF</span>
+    <span className="block text-sm text-slate-400 mt-1">Период, заполнение средними и редактирование перед печатью</span>
+  </button>;
 
   const toggleExpand = (id: string) => {
     const next = new Set(expandedIds);
@@ -21,7 +30,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ dayHistory }) => {
 
   if (dayHistory.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center py-24 gap-4">
+      <div>{exportButton}<div className="flex flex-col items-center justify-center py-16 gap-4">
         <div className="w-20 h-20 bg-slate-800 rounded-full flex items-center justify-center">
           <History className="w-10 h-10 text-slate-600" />
         </div>
@@ -29,12 +38,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ dayHistory }) => {
         <p className="text-slate-600 text-sm text-center max-w-xs leading-relaxed">
           Нажмите на <CalendarCheck className="inline w-3.5 h-3.5 text-slate-500 align-text-bottom mx-0.5" /> в шапке, чтобы завершить день и сохранить его в историю
         </p>
-      </div>
+      </div></div>
     );
   }
 
   return (
     <div className="space-y-4">
+      {exportButton}
       <h3 className="text-xs font-bold text-slate-500 uppercase tracking-widest mb-4">История дней</h3>
 
       <AnimatePresence initial={false}>
@@ -53,6 +63,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ dayHistory }) => {
             >
               {/* Card Header */}
               <button
+                aria-expanded={isOpen}
                 onClick={() => toggleExpand(record.id)}
                 className="w-full p-5 text-left"
               >
@@ -146,24 +157,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ dayHistory }) => {
                       )}
 
                       {/* Vitals */}
-                      {record.vitals && (
-                        <div className="flex gap-3">
-                          <div className="flex-1 bg-slate-800/40 rounded-xl p-3 text-center">
-                            <p className="text-[10px] font-bold text-slate-500 uppercase mb-1">Вес</p>
-                            <p className="text-sm font-bold text-slate-200">{record.vitals.weight} кг</p>
-                          </div>
-                          <div className="flex-1 bg-slate-800/40 rounded-xl p-3 text-center">
-                            <p className="text-[10px] font-bold text-slate-500 uppercase mb-1">Давление</p>
-                            <p className="text-sm font-bold text-slate-200">{record.vitals.systolic}/{record.vitals.diastolic}</p>
-                          </div>
-                          {record.vitals.temperature ? (
-                            <div className="flex-1 bg-slate-800/40 rounded-xl p-3 text-center">
-                              <p className="text-[10px] font-bold text-slate-500 uppercase mb-1">Темп.</p>
-                              <p className="text-sm font-bold text-slate-200">{record.vitals.temperature} °C</p>
-                            </div>
-                          ) : null}
+                      {(record.vitalsHistory ?? (record.vitals ? [record.vitals] : [])).map(vital => (
+                        <div key={vital.id} className="bg-slate-800/40 rounded-xl p-3 text-sm text-slate-200 space-y-1">
+                          <p className="text-xs text-slate-400">{vital.timestamp ? format(vital.timestamp, 'dd.MM HH:mm') : `${vital.date} · время не указано`}</p>
+                          {vital.weight > 0 && <p>Вес: {vital.weight} кг</p>}
+                          {(vital.systolic > 0 || vital.diastolic > 0) && <p>Давление: {vital.systolic || '—'}/{vital.diastolic || '—'} мм рт. ст.</p>}
+                          {vital.temperature > 0 && <p>Температура: {vital.temperature} °C</p>}
                         </div>
-                      )}
+                      ))}
                     </div>
                   </motion.div>
                 )}

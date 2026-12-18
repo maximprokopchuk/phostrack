@@ -11,15 +11,15 @@ const TEXT_MODEL = 'meta-llama/llama-3.1-8b-instruct';
 const VISION_MODEL = 'meta-llama/llama-3.2-11b-vision-instruct';
 
 const PhosphateEstimateSchema = z.object({
-  foodName: z.string(),
-  phosphateMg: z.number(),
-  calories: z.number(),
-  proteinG: z.number(),
-  fatG: z.number(),
-  carbsG: z.number(),
-  potassiumMg: z.number(),
-  magnesiumMg: z.number(),
-  sodiumMg: z.number(),
+  foodName: z.string().trim().min(1),
+  phosphateMg: z.number().finite().nonnegative(),
+  calories: z.number().finite().nonnegative(),
+  proteinG: z.number().finite().nonnegative(),
+  fatG: z.number().finite().nonnegative(),
+  carbsG: z.number().finite().nonnegative(),
+  potassiumMg: z.number().finite().nonnegative(),
+  magnesiumMg: z.number().finite().nonnegative(),
+  sodiumMg: z.number().finite().nonnegative(),
   confidence: z.enum(['low', 'medium', 'high']),
   explanation: z.string(),
 });

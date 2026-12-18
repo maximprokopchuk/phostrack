@@ -16,6 +16,12 @@ export const LogList: React.FC<LogListProps> = ({ items, onDelete, primaryMetric
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const metric = metricByKey[primaryMetric];
 
+  const formatMetric = (item: FoodItem) => {
+    const value = metric.getItemValue(item);
+    if (!Number.isFinite(value)) return '—';
+    return metric.round ? Math.round(value) : value.toFixed(1);
+  };
+
   const toggleItem = (id: string) => {
     const newSet = new Set(expandedItems);
     if (newSet.has(id)) newSet.delete(id);
@@ -60,7 +66,7 @@ export const LogList: React.FC<LogListProps> = ({ items, onDelete, primaryMetric
                       <span>{format(item.timestamp, 'HH:mm', { locale: ru })}</span>
                     </div>
                     <span className="text-slate-700">•</span>
-                    <span>{item.calories} ккал</span>
+                    <span>{item.calories ?? '—'} ккал</span>
                     <button 
                       onClick={() => toggleItem(item.id)}
                       className="text-emerald-400 font-bold hover:underline flex items-center gap-0.5"
@@ -73,10 +79,7 @@ export const LogList: React.FC<LogListProps> = ({ items, onDelete, primaryMetric
               
               <div className="flex items-center gap-4">
                 <p className={`font-bold ${metric.textClass}`}>
-                  {metric.round
-                    ? Math.round(metric.getItemValue(item))
-                    : metric.getItemValue(item).toFixed(1)
-                  }{' '}
+                  {formatMetric(item)}{' '}
                   <span className="text-[10px] font-normal text-slate-400 uppercase">{metric.unit}</span>
                 </p>
                 <button
@@ -101,17 +104,17 @@ export const LogList: React.FC<LogListProps> = ({ items, onDelete, primaryMetric
                     <div className="space-y-1">
                       <p className="text-[10px] font-bold text-slate-400 uppercase">Макросы</p>
                       <div className="flex gap-3 text-xs font-bold text-slate-400">
-                        <span>Б: {item.proteinG}г</span>
-                        <span>Ж: {item.fatG}г</span>
-                        <span>У: {item.carbsG}г</span>
+                        <span>Б: {item.proteinG ?? '—'}г</span>
+                        <span>Ж: {item.fatG ?? '—'}г</span>
+                        <span>У: {item.carbsG ?? '—'}г</span>
                       </div>
                     </div>
                     <div className="space-y-1">
                       <p className="text-[10px] font-bold text-slate-400 uppercase">Электролиты</p>
                       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs font-bold text-slate-400">
-                        <span>K: {item.potassiumMg}мг</span>
-                        <span>Na: {item.sodiumMg}мг</span>
-                        <span>Mg: {item.magnesiumMg}мг</span>
+                        <span>K: {item.potassiumMg ?? '—'}мг</span>
+                        <span>Na: {item.sodiumMg ?? '—'}мг</span>
+                        <span>Mg: {item.magnesiumMg ?? '—'}мг</span>
                       </div>
                     </div>
                   </div>

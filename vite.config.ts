@@ -22,6 +22,7 @@ export default defineConfig(({mode}) => {
       hmr: process.env.DISABLE_HMR !== 'true',
     },
     test: {
+      include: ['src/**/*.test.{ts,tsx}'],
       environment: 'happy-dom',
       globals: true,
       setupFiles: ['./src/test/setup.ts'],

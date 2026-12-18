@@ -25,14 +25,17 @@ export function AppHeader({ onSettings, onCloseDay, onRecommendations }: AppHead
           </button>
           <button
             onClick={onCloseDay}
-            className="p-2 text-emerald-400 border border-emerald-800/50 bg-emerald-900/20 hover:bg-emerald-900/40 rounded-xl transition-all"
+            className="min-h-11 px-2 flex items-center gap-1 text-emerald-400 border border-emerald-800/50 bg-emerald-900/20 hover:bg-emerald-900/40 rounded-xl transition-all"
             title="Завершить день"
             aria-label="Завершить день"
           >
             <CalendarCheck className="w-5 h-5" />
+            <span className="hidden min-[380px]:inline text-xs font-medium">Завершить день</span>
           </button>
           <button
             onClick={onSettings}
+            aria-label="Настройки"
+            title="Настройки"
             className="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-xl transition-all"
           >
             <Settings className="w-5 h-5" />

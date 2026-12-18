@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../utils';
 
 interface FoodLoggerProps {
-  onAdd: (estimate: PhosphateEstimate) => void;
+  onAdd: (estimate: PhosphateEstimate) => boolean | void;
   primaryMetric: PrimaryMetric;
 }
 
@@ -20,52 +20,56 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) 
 
   const handleTextEstimate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    if (!input.trim() || isEstimating) return;
 
     setIsEstimating(true);
     setError(null);
+    setEstimate(null);
     try {
-      const result = await estimatePhosphate(input);
+      const result = await estimatePhosphate(input.trim());
       setEstimate(result);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Estimation failed:', err);
-      setError(err.message || 'Не удалось оценить блюдо. Проверьте подключение и API ключ.');
+      setError(err instanceof Error ? err.message : 'Не удалось оценить блюдо. Проверьте подключение и API ключ.');
     } finally {
       setIsEstimating(false);
     }
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file || isEstimating) return;
 
     setIsEstimating(true);
     setError(null);
+    setEstimate(null);
     try {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64 = (reader.result as string).split(',')[1];
-        try {
-          const result = await estimatePhosphateFromImage(base64);
-          setEstimate(result);
-        } catch (err: any) {
-          console.error('Image estimation failed:', err);
-          setError(err.message || 'Не удалось распознать еду по фото.');
-        } finally {
-          setIsEstimating(false);
-        }
-      };
-      reader.readAsDataURL(file);
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        const readError = () => reject(new Error('Ошибка при чтении файла.'));
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result);
+          else readError();
+        };
+        reader.onerror = readError;
+        reader.onabort = readError;
+        reader.readAsDataURL(file);
+      });
+      const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      const result = await estimatePhosphateFromImage(base64, file.type || undefined);
+      setEstimate(result);
     } catch (err) {
-      console.error('File reading failed:', err);
+      console.error('Image estimation failed:', err);
+      setError(err instanceof Error ? err.message : 'Не удалось распознать еду по фото.');
+    } finally {
       setIsEstimating(false);
-      setError('Ошибка при чтении файла.');
     }
   };
 
   const confirmAdd = () => {
-    if (estimate) {
-      onAdd(estimate);
+    if (estimate && !isEstimating) {
+      if (onAdd(estimate) === false) return;
       setEstimate(null);
       setInput('');
       setError(null);
@@ -89,6 +93,7 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
+            disabled={isEstimating}
             className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-900/20 rounded-xl transition-colors"
             title="Сфотографировать еду"
           >
@@ -124,7 +129,7 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) 
           </motion.div>
         )}
 
-        {estimate && (
+        {estimate && !isEstimating && (
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}

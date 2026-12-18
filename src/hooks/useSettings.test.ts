@@ -8,6 +8,22 @@ describe('useSettings', () => {
     vi.restoreAllMocks();
   });
 
+  it('ignores malformed settings and unknown metrics', () => {
+    localStorage.setItem('phostrack_metric_limits', '{"calories":0,"protein":60,"phosphorus":"600"}');
+    localStorage.setItem('phostrack_primary_metric', 'unknown');
+    const { result } = renderHook(() => useSettings());
+    expect(result.current.metricLimits).toEqual({ protein: 60 });
+    expect(result.current.primaryMetric).toBe('calories');
+  });
+
+  it('migrates valid legacy settings when the saved limits are null', () => {
+    localStorage.setItem('phostrack_metric_limits', 'null');
+    localStorage.setItem('phostrack_limit', '700');
+    localStorage.setItem('phostrack_cal_limit', 'invalid');
+    const { result } = renderHook(() => useSettings());
+    expect(result.current.metricLimits).toEqual({ phosphorus: 700, calories: 2000 });
+  });
+
   it('returns default limits when nothing in localStorage', () => {
     const { result } = renderHook(() => useSettings());
     expect(result.current.metricLimits.phosphorus).toBe(800);

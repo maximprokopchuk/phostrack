@@ -1,24 +1,39 @@
 import { useState, useEffect } from 'react';
 import { PrimaryMetric, MetricLimits } from '../types';
 import { STORAGE_KEYS } from '../constants';
+import { METRICS } from '../metrics';
+
+function readLegacyLimit(key: string, defaultLimit: number): number {
+  const storedLimit = Number(localStorage.getItem(key));
+  return Number.isFinite(storedLimit) && storedLimit > 0 ? storedLimit : defaultLimit;
+}
 
 export function useSettings() {
   const [metricLimits, setMetricLimits] = useState<MetricLimits>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.METRIC_LIMITS);
-      if (saved) return JSON.parse(saved);
+      const parsed = JSON.parse(saved ?? 'null');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const limits: MetricLimits = {};
+        for (const { key } of METRICS) {
+          const value = parsed[key];
+          if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+            limits[key] = value;
+          }
+        }
+        return limits;
+      }
     } catch {}
-    const oldPhosphor = localStorage.getItem('phostrack_limit');
-    const oldCal = localStorage.getItem('phostrack_cal_limit');
     return {
-      phosphorus: oldPhosphor ? parseInt(oldPhosphor, 10) : 800,
-      calories: oldCal ? parseInt(oldCal, 10) : 2000,
+      phosphorus: readLegacyLimit('phostrack_limit', 800),
+      calories: readLegacyLimit('phostrack_cal_limit', 2000),
     };
   });
 
-  const [primaryMetric, setPrimaryMetricState] = useState<PrimaryMetric>(
-    () => (localStorage.getItem(STORAGE_KEYS.PRIMARY_METRIC) as PrimaryMetric) ?? 'calories'
-  );
+  const [primaryMetric, setPrimaryMetricState] = useState<PrimaryMetric>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.PRIMARY_METRIC);
+    return METRICS.find(metric => metric.key === saved)?.key ?? 'calories';
+  });
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.METRIC_LIMITS, JSON.stringify(metricLimits));

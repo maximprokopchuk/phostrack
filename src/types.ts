@@ -61,6 +61,7 @@ export interface DialysisExchange {
 export interface DailyVitals {
   id: string;
   date: string;
+  timestamp?: number;
   weight: number;
   systolic: number;
   diastolic: number;
@@ -74,6 +75,7 @@ export interface DayRecord {
   logs: FoodItem[];
   exchanges: DialysisExchange[];
   vitals: DailyVitals | null;
+  vitalsHistory?: DailyVitals[];
   totalPhosphateMg: number;
   totalCalories: number;
   totalUF: number;

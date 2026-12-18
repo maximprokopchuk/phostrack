@@ -1,61 +1,51 @@
-# PhosTrack - Phosphate Tracker for CKD Stage 5
+# NephroLog (PhosTrack)
 
-A specialized application for tracking daily phosphate intake, designed for patients with Chronic Kidney Disease (CKD) Stage 5.
+Дневник питания, перитонеального диализа и показателей здоровья. React 19, TypeScript, Vite. Записи и настройки хранятся в `localStorage` текущего браузера; серверной синхронизации нет.
 
-## 🚀 Local Development
+## Запуск
 
-Follow these steps to run the project on your machine:
+Нужны Node.js 22+ и npm.
 
-### 1. Prerequisites
-- **Node.js** (v18 or higher)
-- **npm** (comes with Node.js)
-- **Gemini API Key**: Get one for free at [Google AI Studio](https://aistudio.google.com/app/apikey).
-
-### 2. Setup
-1. Clone or download the project files.
-2. Open your terminal in the project folder.
-3. Install dependencies:
-   ```bash
-   npm install
-   ```
-4. Create a file named `.env` in the root directory and add your API key:
-   ```env
-   GEMINI_API_KEY=your_actual_api_key_here
-   ```
-
-### 3. Run
-Start the development server:
-```bash
+```sh
+npm ci
 npm run dev
 ```
-The app will be available at `http://localhost:3000` (or the port shown in your terminal).
 
----
+Приложение доступно на `http://localhost:3000`.
 
-## 🌐 Deployment (Free Hosting)
+Для оценки питания по тексту или фото создайте `.env.local` с `OPENROUTER_API_KEY=...` (см. `.env.example`). Диализ, история и PDF работают без API-ключа.
 
-The easiest way to host this React SPA for free is using **Vercel** or **Netlify**.
+Текущая интеграция OpenRouter выполняет запросы из браузера: ключ, заданный при сборке, попадает в клиентский JavaScript, а описание или фото еды отправляется OpenRouter. Для публичного сервиса со скрытым общим ключом требуется серверный прокси; переменная окружения в этой SPA ключ не скрывает. Не добавляйте `.env` или ключи в Git.
 
-### Option A: Vercel (Recommended)
-1. Push your code to a **GitHub** repository.
-2. Log in to [Vercel](https://vercel.com).
-3. Click **"Add New"** -> **"Project"**.
-4. Import your GitHub repository.
-5. In the **"Environment Variables"** section, add:
-   - Key: `GEMINI_API_KEY`
-   - Value: `your_actual_api_key_here`
-6. Click **"Deploy"**. Vercel will automatically detect Vite settings.
+## PDF-дневник
 
-### Option B: Netlify
-1. Push your code to **GitHub**.
-2. Log in to [Netlify](https://netlify.com).
-3. Click **"Add a new site"** -> **"Import an existing project"**.
-4. Connect to GitHub and select your repo.
-5. In **"Site configuration"** -> **"Environment variables"**, add `GEMINI_API_KEY`.
-6. Build settings (should be auto-detected):
-   - Build command: `npm run build`
-   - Publish directory: `dist`
-7. Click **"Deploy site"**.
+Откройте **История → Скачать дневник в PDF**. Закрывать текущий день для экспорта не нужно.
 
-### Important Note on Security
-Since this is a client-side application (SPA), the API key is technically visible in the browser's network tab. For a production-grade app, it is recommended to use a backend proxy (Express) to hide the key. This app is currently configured as a high-performance SPA for demonstration.
+1. Выберите период (по умолчанию текущий календарный месяц, максимум 366 дней). Можно заполнить сведения пациента для шапки бланка.
+2. Задайте число обменов и измерений давления, веса и температуры. При необходимости включите заполнение пропусков и укажите время обменов, среднюю УФ за обмен, объём заливки, раствор и показатели.
+3. Подготовьте предпросмотр. Раскройте дату, измените нужные поля, добавьте или удалите строки. Цвет раствора и суточный диурез заполняются вручную.
+4. Скачайте PDF. Форма содержит отдельные обмены, измерения, итог УФ за сутки и поля из бумажного образца.
+
+Реальные записи из текущего журнала и архива имеют приоритет и не дублируются. Средние отмечены `*`, ручные правки — `†`, отсутствие данных — `—`. Средние выводятся в отдельных строках измерений без придуманного времени. Будущие даты автоматически не заполняются. Итог УФ складывается по заполненным строкам с отдельными суммами записей, средних и правок.
+
+Предпросмотр и сведения пациента существуют только до выхода из редактора. Правки экспорта не меняют исходные записи. Изменение настроек требует пересборки предпросмотра, которая сбрасывает правки. PDF создаётся локально, данные дневника для его генерации не отправляются на сервер.
+
+Для PDF офлайн сначала создайте PDF онлайн: динамический модуль экспорта должен загрузиться и попасть в кэш. Шрифт с кириллицей поставляется вместе с приложением; лицензия находится в `public/fonts/LICENSE-DejaVu.txt`.
+
+## Проверки
+
+```sh
+npm run lint
+npm test
+npx playwright install chromium
+npm run test:e2e
+```
+
+Браузерные тесты запускают production-сборку на `http://127.0.0.1:4173` в Chromium с desktop и мобильным размером. Проверяют запись и восстановление показателей, закрытие дня, объединение архива без дублей, редактирование и скачивание PDF. Скриншоты и тестовые PDF сохраняются в игнорируемой папке `test-results/`.
+
+```sh
+npm run build
+npm run preview
+```
+
+Для статического хостинга используйте каталог `dist`.
