@@ -6,13 +6,14 @@ import type { DailyVitals, DayRecord, DialysisExchange } from '../types';
 import { buildDiary, createDiarySettings, createDiaryDistribution, getActiveDiaryDefaults, getDiaryDefaultFieldErrors, validateDiarySettings, type DiaryCell, type DiaryDay, type DiaryExchange, type DiarySettings, type DiaryDefaultField } from '../diary';
 import { STORAGE_KEYS } from '../constants';
 import { DiaryDistributionSettings } from './DiaryDistributionSettings';
+import { hasUniqueIds, isDayRecord, isExchange, isVitals } from '../storageValidation';
 
 const sourceLabels = { recorded: 'Запись', average: 'Расчётное *', manual: 'Изменено вручную', empty: 'Нет данных' };
 const empty = (): DiaryCell => ({ value: '', source: 'empty' });
-const readArray = <T,>(key: string): T[] => {
+const readArray = <T,>(key: string, isValid: (item: unknown) => boolean): T[] => {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? '[]');
-    if (!Array.isArray(value)) throw new Error();
+    if (!Array.isArray(value) || !value.every(isValid) || !hasUniqueIds(value)) throw new Error();
     return value;
   } catch { throw new Error('Не удалось прочитать сохранённые данные. Экспорт остановлен, чтобы не заменить записи средними.'); }
 };
@@ -45,12 +46,15 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
 
   const prepare = () => {
     try {
-      const savedHistory = readArray<DayRecord>(STORAGE_KEYS.DAY_HISTORY);
+      const savedHistory = readArray<DayRecord>(STORAGE_KEYS.DAY_HISTORY, isDayRecord);
       const allHistory = [...new Map([...savedHistory, ...history].map(day => [day.id, day])).values()];
-      const days = buildDiary(settings, allHistory, readArray<DialysisExchange>(STORAGE_KEYS.EXCHANGES), readArray<DailyVitals>(STORAGE_KEYS.VITALS));
+      const days = buildDiary(settings, allHistory, readArray<DialysisExchange>(STORAGE_KEYS.EXCHANGES, isExchange), readArray<DailyVitals>(STORAGE_KEYS.VITALS, isVitals));
       setDraft(days); setExpandedDates(new Set(days[0] ? [days[0].date] : []));
       setDraftSettings(JSON.stringify(settings)); setError(''); setSaved(false);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось подготовить дневник.'); }
+    } catch (e) {
+      setDraftSettings(''); setSaved(false);
+      setError(e instanceof Error ? e.message : 'Не удалось подготовить дневник.');
+    }
   };
   const edit = (dayIndex: number, group: 'exchanges' | 'measurements', rowIndex: number, field: string, value: string) => {
     setSaved(false);
@@ -58,7 +62,8 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
       if (j !== rowIndex) return row;
       const previous = (row as unknown as Record<string, DiaryCell>)[field];
       const estimated = previous?.source === 'average' || previous?.estimated;
-      const next = { ...row, [field]: { value, source: value ? 'manual' : 'empty', ...(estimated && value ? { estimated: true } : {}) } };
+      // Clearing is still a manual edit: keep its provenance for a later retype.
+      const next = { ...row, [field]: { value, source: 'manual', ...(estimated ? { estimated: true } : {}) } };
       if (group === 'exchanges' && (field === 'fillVolume' || field === 'drainVolume')) {
         const ex = next as DiaryExchange;
         if (ex.fillVolume.value !== '' && ex.drainVolume.value !== '') {

@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { DialysisExchange, DailyVitals, DayRecord } from '../types';
+import { hasValidMeasurements, hasUniqueIds, isExchange, isVitals, normalizeExchanges } from '../storageValidation';
 import { STORAGE_KEYS } from '../constants';
 import { Plus, Trash2, Activity, Scale, Droplets, Clock, Save, Thermometer } from 'lucide-react';
 import { format } from 'date-fns';
@@ -11,7 +13,9 @@ function loadArray<T>(key: string): { values: T[]; error: boolean } {
     const raw = localStorage.getItem(key);
     if (raw === null) return { values: [], error: false };
     const data = JSON.parse(raw);
-    return Array.isArray(data) ? { values: data, error: false } : { values: [], error: true };
+    const validate = key === STORAGE_KEYS.EXCHANGES ? isExchange : key === STORAGE_KEYS.VITALS ? isVitals : hasValidMeasurements;
+    if (!Array.isArray(data) || !data.every(validate) || !hasUniqueIds(data)) return { values: [], error: true };
+    return { values: key === STORAGE_KEYS.EXCHANGES ? normalizeExchanges(data) as T[] : data, error: false };
   } catch { return { values: [], error: true }; }
 }
 
@@ -22,10 +26,13 @@ interface DialysisTrackerProps {
 export const DialysisTracker: React.FC<DialysisTrackerProps> = ({ dayStart }) => {
   const [loaded] = useState(() => ({ exchanges: loadArray<DialysisExchange>(STORAGE_KEYS.EXCHANGES), vitals: loadArray<DailyVitals>(STORAGE_KEYS.VITALS), history: loadArray<DayRecord>(STORAGE_KEYS.DAY_HISTORY) }));
   const [loadError, setLoadError] = useState(loaded.exchanges.error || loaded.vitals.error || loaded.history.error);
+  const [history, setHistory] = useState(loaded.history.values);
   const [writeError, setWriteError] = useState(false);
   const [exchanges, setExchanges] = useState<DialysisExchange[]>(loaded.exchanges.values);
   const [vitals, setVitals] = useState<DailyVitals[]>(loaded.vitals.values);
   const [showAddExchange, setShowAddExchange] = useState(false);
+
+  const exchangeDialogRef = useDialogFocus(showAddExchange, () => setShowAddExchange(false));
 
   // Form states
   const [fill, setFill] = useState('2000');
@@ -39,18 +46,23 @@ export const DialysisTracker: React.FC<DialysisTrackerProps> = ({ dayStart }) =>
   const [savedPulse, setSavedPulse] = useState(false);
 
   useEffect(() => {
-    const sync = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== STORAGE_KEYS.EXCHANGES && event.key !== STORAGE_KEYS.VITALS) return;
+    const keys: string[] = [STORAGE_KEYS.EXCHANGES, STORAGE_KEYS.VITALS, STORAGE_KEYS.DAY_HISTORY, STORAGE_KEYS.DAY_START];
+    const sync = (event?: StorageEvent) => {
+      if (event?.key != null && !keys.includes(event.key)) return;
       const nextExchanges = loadArray<DialysisExchange>(STORAGE_KEYS.EXCHANGES);
       const nextVitals = loadArray<DailyVitals>(STORAGE_KEYS.VITALS);
-      if (nextExchanges.error || nextVitals.error) { setLoadError(true); return; }
+      const nextHistory = loadArray<DayRecord>(STORAGE_KEYS.DAY_HISTORY);
+      if (nextExchanges.error || nextVitals.error || nextHistory.error) { setLoadError(true); return; }
+      setLoadError(false); setHistory(nextHistory.values);
       setExchanges(nextExchanges.values); setVitals(nextVitals.values);
     };
     window.addEventListener('storage', sync);
+    sync();
     return () => window.removeEventListener('storage', sync);
-  }, []);
+  }, [dayStart]);
 
   const persist = <T,>(key: string, update: (items: T[]) => T[], setState: (items: T[]) => void) => {
+    if (loadError) return false;
     const current = loadArray<T>(key);
     if (current.error) { setLoadError(true); return false; }
     const next = update(current.values);
@@ -88,7 +100,7 @@ export const DialysisTracker: React.FC<DialysisTrackerProps> = ({ dayStart }) =>
     if (!validVitals()) return;
     const timestamp = Math.max(Date.now(), dayStart);
     const newVital: DailyVitals = {
-      id: crypto.randomUUID(), date: format(Date.now(), 'yyyy-MM-dd'), timestamp,
+      id: crypto.randomUUID(), date: format(timestamp, 'yyyy-MM-dd'), timestamp,
       weight: Number(weight) || 0, systolic: Number(systolic) || 0,
       diastolic: Number(diastolic) || 0, temperature: Number(temperature) || 0,
     };
@@ -98,8 +110,8 @@ export const DialysisTracker: React.FC<DialysisTrackerProps> = ({ dayStart }) =>
     setTimeout(() => setSavedPulse(false), 2000);
   };
 
-  const archivedVitalIds = new Set(loaded.history.values.flatMap(day => [...(Array.isArray(day.vitalsHistory) ? day.vitalsHistory : []), ...(day.vitals ? [day.vitals] : [])].map(v => v.id)));
-  const todayVitalsHistory = vitals.filter(v => v.timestamp ? v.timestamp >= dayStart : v.date === format(dayStart, 'yyyy-MM-dd') && !archivedVitalIds.has(v.id));
+  const archivedVitalIds = new Set(history.flatMap(day => [...(Array.isArray(day.vitalsHistory) ? day.vitalsHistory : []), ...(day.vitals ? [day.vitals] : [])].map(v => v.id)));
+  const todayVitalsHistory = vitals.filter(v => v.timestamp ? v.timestamp >= dayStart : v.date >= format(dayStart, 'yyyy-MM-dd') && v.date <= format(Date.now(), 'yyyy-MM-dd') && !archivedVitalIds.has(v.id));
   const latest = (predicate: (v: DailyVitals) => boolean) => [...todayVitalsHistory].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).find(predicate);
   const latestWeight = latest(v => v.weight > 0);
   const latestPressure = latest(v => v.systolic > 0 && v.diastolic > 0);
@@ -338,12 +350,17 @@ export const DialysisTracker: React.FC<DialysisTrackerProps> = ({ dayStart }) =>
               className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
             />
             <motion.div
+              ref={exchangeDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="exchange-dialog-title"
+              tabIndex={-1}
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
               className="relative w-full max-w-sm glass-card p-6 rounded-3xl"
             >
-              <h3 className="text-xl font-bold text-white mb-6">Новый обмен</h3>
+              <h3 id="exchange-dialog-title" className="text-xl font-bold text-white mb-6">Новый обмен</h3>
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Раствор</label>
@@ -352,6 +369,7 @@ export const DialysisTracker: React.FC<DialysisTrackerProps> = ({ dayStart }) =>
                       <button
                         key={type}
                         onClick={() => setSolution(type)}
+                        aria-pressed={solution === type}
                         className={`flex-1 py-2 rounded-xl text-[10px] font-bold transition-all ${
                           solution === type ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-400'
                         }`}
@@ -381,7 +399,6 @@ export const DialysisTracker: React.FC<DialysisTrackerProps> = ({ dayStart }) =>
                       onChange={e => setDrain(e.target.value)}
                       className="w-full px-4 py-3 rounded-xl"
                       placeholder="2200"
-                      autoFocus
                     />
                   </div>
                 </div>

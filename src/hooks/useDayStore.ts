@@ -1,46 +1,14 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { FoodItem, DailyStats, PhosphateEstimate, DayRecord, DialysisExchange, DailyVitals, MetricLimits } from '../types';
 import { STORAGE_KEYS } from '../constants';
-import { startOfDay, format } from 'date-fns';
+import { startOfDay, format, parseISO } from 'date-fns';
+import { isArrayOf, isDayRecord, isExchange, isFood, isTimestamp, isVitals, normalizeExchanges } from '../storageValidation';
 
 const storageErrorMessage = 'Не удалось прочитать или сохранить дневник. Проверьте данные в хранилище браузера.';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isTimestamp(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(new Date(value).getTime());
-}
 
 function resolveDayStart(raw: string | null, fallback: number): number {
   const saved = Number(raw);
   return isTimestamp(saved) && saved > 0 ? saved : fallback;
-}
-
-function isFood(value: unknown): boolean {
-  return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string'
-    && isTimestamp(value.timestamp) && Number.isFinite(value.phosphateMg);
-}
-
-function isExchange(value: unknown): boolean {
-  return isRecord(value) && isTimestamp(value.timestamp) && Number.isFinite(value.uf);
-}
-
-function isVitals(value: unknown): boolean {
-  return isRecord(value) && typeof value.id === 'string' && typeof value.date === 'string'
-    && (value.timestamp === undefined || isTimestamp(value.timestamp));
-}
-
-function isArrayOf(value: unknown, isValid: (item: unknown) => boolean): value is unknown[] {
-  return Array.isArray(value) && value.every(isValid);
-}
-
-function isDayRecord(value: unknown): boolean {
-  return isRecord(value) && typeof value.id === 'string' && isTimestamp(value.dayStart)
-    && isTimestamp(value.dayEnd) && isArrayOf(value.logs, isFood)
-    && isArrayOf(value.exchanges, isExchange) && (value.vitals === null || isVitals(value.vitals))
-    && (value.vitalsHistory === undefined || isArrayOf(value.vitalsHistory, isVitals));
 }
 
 function readArray<T>(raw: string | null, isValid: (item: unknown) => boolean): T[] {
@@ -49,19 +17,40 @@ function readArray<T>(raw: string | null, isValid: (item: unknown) => boolean): 
   return saved as T[];
 }
 
+function activeDay(rawStart: string | null, logs: FoodItem[], history: DayRecord[], exchanges: DialysisExchange[], vitals: DailyVitals[]) {
+  const archived = new Set(history.flatMap(day => day.logs.map(log => log.id)));
+  const active = logs.filter(log => !archived.has(log.id));
+  const saved = resolveDayStart(rawStart, 0);
+  // Exchange and vital lists retain closed intervals. Never replay these on recovery.
+  const afterArchive = history.reduce((start, day) => Math.max(start, day.dayEnd + 1), 0);
+  if (saved) return { dayStart: Math.max(saved, afterArchive), logs: active };
+  const archivedVitals = new Set(history.flatMap(day => [
+    ...(day.vitalsHistory ?? []), ...(day.vitals ? [day.vitals] : []),
+  ].map(vital => vital.id)));
+  let earliest = startOfDay(new Date()).getTime();
+  for (const item of [...active, ...exchanges, ...vitals]) {
+    if ('date' in item && archivedVitals.has(item.id)) continue;
+    const time = item.timestamp ?? ('date' in item ? parseISO(item.date).getTime() : NaN);
+    if (time >= afterArchive) earliest = Math.min(earliest, time);
+  }
+  const dayStart = Math.max(afterArchive, startOfDay(earliest).getTime());
+  return { dayStart, logs: active };
+}
+
 function readStorage() {
   const raw = {
     start: localStorage.getItem(STORAGE_KEYS.DAY_START),
     logs: localStorage.getItem(STORAGE_KEYS.LOGS),
     history: localStorage.getItem(STORAGE_KEYS.DAY_HISTORY),
   };
-  return {
-    raw,
-    logs: readArray<FoodItem>(raw.logs, isFood),
-    dayHistory: readArray<DayRecord>(raw.history, isDayRecord),
-    exchanges: readArray<DialysisExchange>(localStorage.getItem(STORAGE_KEYS.EXCHANGES), isExchange),
-    vitals: readArray<DailyVitals>(localStorage.getItem(STORAGE_KEYS.VITALS), isVitals),
-  };
+  const logs = readArray<FoodItem>(raw.logs, isFood);
+  const dayHistory = readArray<DayRecord>(raw.history, isDayRecord);
+  const exchanges = normalizeExchanges(readArray<DialysisExchange>(localStorage.getItem(STORAGE_KEYS.EXCHANGES), isExchange));
+  const vitals = readArray<DailyVitals>(localStorage.getItem(STORAGE_KEYS.VITALS), isVitals);
+  const day = activeDay(raw.start, logs, dayHistory, exchanges, vitals);
+  // A non-archived log outside an explicit interval cannot be discarded or silently reassigned.
+  if (day.logs.some(log => log.timestamp < day.dayStart)) throw new Error(storageErrorMessage);
+  return { raw, dayHistory, exchanges, vitals, ...day };
 }
 
 function saveClosedDay(
@@ -104,14 +93,14 @@ export function useDayStore(metricLimits: MetricLimits) {
       }
     };
     const savedStart = read(() => localStorage.getItem(STORAGE_KEYS.DAY_START), null);
-    const dayStart = resolveDayStart(savedStart, startOfDay(new Date()).getTime());
     const logs = read(() => readArray<FoodItem>(localStorage.getItem(STORAGE_KEYS.LOGS), isFood), []);
     const dayHistory = read(() => readArray<DayRecord>(localStorage.getItem(STORAGE_KEYS.DAY_HISTORY), isDayRecord), []);
-    read(() => readArray<DialysisExchange>(localStorage.getItem(STORAGE_KEYS.EXCHANGES), isExchange), []);
-    read(() => readArray<DailyVitals>(localStorage.getItem(STORAGE_KEYS.VITALS), isVitals), []);
+    const exchanges = read(() => readArray<DialysisExchange>(localStorage.getItem(STORAGE_KEYS.EXCHANGES), isExchange), []);
+    const vitals = read(() => readArray<DailyVitals>(localStorage.getItem(STORAGE_KEYS.VITALS), isVitals), []);
+    const active = activeDay(savedStart, logs, dayHistory, exchanges, vitals);
+    if (active.logs.some(log => log.timestamp < active.dayStart)) failed = true;
     return {
-      dayStart,
-      logs: logs.filter(log => log.timestamp >= dayStart),
+      ...active,
       dayHistory,
       storageError: failed ? storageErrorMessage : null,
     };
@@ -125,10 +114,22 @@ export function useDayStore(metricLimits: MetricLimits) {
   };
 
   useEffect(() => {
-    if (currentDay.current.storageError) return;
+    const keys: string[] = [STORAGE_KEYS.DAY_START, STORAGE_KEYS.DAY_HISTORY, STORAGE_KEYS.LOGS, STORAGE_KEYS.EXCHANGES, STORAGE_KEYS.VITALS];
+    const sync = (event: StorageEvent) => {
+      if (event.key !== null && !keys.includes(event.key)) return;
+      try {
+        const { dayStart, logs, dayHistory } = readStorage();
+        publish({ dayStart, logs, dayHistory, storageError: null });
+      } catch {
+        publish({ ...currentDay.current, storageError: storageErrorMessage });
+      }
+    };
+    window.addEventListener('storage', sync);
+    const cleanup = () => window.removeEventListener('storage', sync);
+    if (currentDay.current.storageError) return cleanup;
     try {
       const savedStart = localStorage.getItem(STORAGE_KEYS.DAY_START);
-      if (resolveDayStart(savedStart, 0) === 0) {
+      if (resolveDayStart(savedStart, 0) < currentDay.current.dayStart) {
         localStorage.setItem(STORAGE_KEYS.DAY_START, String(currentDay.current.dayStart));
       }
     } catch {
@@ -136,6 +137,7 @@ export function useDayStore(metricLimits: MetricLimits) {
       currentDay.current = failedDay;
       setDay(failedDay);
     }
+    return cleanup;
   }, []);
 
   const withStorage = (operation: (saved: ReturnType<typeof readStorage>) => void) => {
@@ -149,8 +151,8 @@ export function useDayStore(metricLimits: MetricLimits) {
   };
 
   const updateLogs = (update: (logs: FoodItem[], dayStart: number) => FoodItem[]) => withStorage(saved => {
-    const dayStart = resolveDayStart(saved.raw.start, currentDay.current.dayStart);
-    const logs = update(saved.logs.filter(log => log.timestamp >= dayStart), dayStart);
+    const { dayStart } = saved;
+    const logs = update(saved.logs, dayStart);
     localStorage.setItem(STORAGE_KEYS.DAY_START, String(dayStart));
     localStorage.setItem(STORAGE_KEYS.LOGS, JSON.stringify(logs));
     publish({ dayStart, dayHistory: saved.dayHistory, logs, storageError: null });
@@ -198,9 +200,9 @@ export function useDayStore(metricLimits: MetricLimits) {
   };
 
   const closeDay = () => withStorage(saved => {
-    const dayStart = resolveDayStart(saved.raw.start, currentDay.current.dayStart);
+    const { dayStart } = saved;
     const { dayHistory } = saved;
-    const dayLogs = saved.logs.filter(log => log.timestamp >= dayStart);
+    const dayLogs = saved.logs;
     const now = Math.max(Date.now(), dayStart, dayLogs[0]?.timestamp ?? dayStart);
     const dayExchanges = saved.exchanges
       .filter(exchange => exchange?.timestamp >= dayStart && exchange.timestamp <= now);

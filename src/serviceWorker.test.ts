@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 function setup() {
   const handlers: Record<string, (event: any) => void> = {};
   const cache = { addAll: vi.fn().mockResolvedValue(undefined), put: vi.fn().mockResolvedValue(undefined), match: vi.fn().mockResolvedValue(undefined) };
-  const caches = { open: vi.fn().mockResolvedValue(cache), keys: vi.fn().mockResolvedValue(['phostrack-v1', 'phostrack-v2', 'other-v1']), delete: vi.fn().mockResolvedValue(true) };
+  const caches = { open: vi.fn().mockResolvedValue(cache), keys: vi.fn().mockResolvedValue(['phostrack-v1', 'phostrack-v2', 'phostrack-v3', 'other-v1']), delete: vi.fn().mockResolvedValue(true) };
   const fetch = vi.fn();
   const self = { location: { origin: 'https://app.test' }, addEventListener: (type: string, handler: (event: any) => void) => { handlers[type] = handler; }, skipWaiting: vi.fn(), clients: { claim: vi.fn() } };
   runInNewContext(readFileSync('public/service-worker.js', 'utf8'), { self, caches, fetch, URL, Promise });
@@ -17,14 +17,25 @@ describe('service worker', () => {
   it('precaches production paths and removes only old owned caches', async () => {
     const { handlers, cache, caches, self } = setup();
     let pending!: Promise<void>;
+    cache.match.mockResolvedValueOnce({ text: async () => `
+      <script type="module" src="/assets/index-abcd.js"></script>
+      <link rel="stylesheet" href="/assets/index-efgh.css">
+      <link rel="modulepreload" href="/assets/vendor-ijkl.js">
+      <link rel="stylesheet" href="https://other.test/assets/font.css">
+    ` });
     handlers.install({ waitUntil: (p: Promise<void>) => { pending = p; } });
     await pending;
     expect(cache.addAll.mock.calls[0][0]).toContain('/fonts/DejaVuSans.ttf');
     expect(cache.addAll.mock.calls[0][0].some((path: string) => path.startsWith('/src/'))).toBe(false);
+    expect(cache.addAll).toHaveBeenNthCalledWith(2, [
+      'https://app.test/assets/index-abcd.js',
+      'https://app.test/assets/index-efgh.css',
+      'https://app.test/assets/vendor-ijkl.js',
+    ]);
     expect(self.skipWaiting).toHaveBeenCalled();
     handlers.activate({ waitUntil: (p: Promise<void>) => { pending = p; } });
     await pending;
-    expect(caches.delete).toHaveBeenCalledExactlyOnceWith('phostrack-v1');
+    expect(caches.delete.mock.calls).toEqual([['phostrack-v1'], ['phostrack-v2']]);
     expect(self.clients.claim).toHaveBeenCalled();
   });
 
@@ -54,6 +65,19 @@ describe('service worker', () => {
     expect(await result).toBe(response);
     expect(cache.put).toHaveBeenCalledWith(request, 'copy');
     expect(cache.match).not.toHaveBeenCalled();
+  });
+
+  it('serves a successful network response when cache storage cannot open', async () => {
+    const { handlers, caches, fetch } = setup();
+    const response = { ok: true, clone: () => 'copy' };
+    fetch.mockResolvedValue(response);
+    caches.open.mockRejectedValue(new Error('CacheStorage unavailable'));
+    let result!: Promise<unknown>;
+    handlers.fetch({
+      request: { method: 'GET', url: 'https://app.test/assets/index.js' },
+      respondWith: (p: Promise<unknown>) => { result = p; },
+    });
+    expect(await result).toBe(response);
   });
 
   it('ignores external and non-GET requests', () => {

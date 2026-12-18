@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { motion, AnimatePresence } from 'motion/react';
 import { X, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../utils';
@@ -291,6 +292,7 @@ const SECTIONS: Section[] = [
 ];
 
 export const RecommendationsModal: React.FC<RecommendationsModalProps> = ({ onClose }) => {
+  const dialogRef = useDialogFocus(true, onClose);
   const [openId, setOpenId] = useState<string | null>(null);
 
   const toggle = (id: string) => setOpenId(prev => prev === id ? null : id);
@@ -305,6 +307,11 @@ export const RecommendationsModal: React.FC<RecommendationsModalProps> = ({ onCl
         className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
       />
       <motion.div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="recommendations-title"
+        tabIndex={-1}
         initial={{ opacity: 0, y: 40 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 40 }}
@@ -313,11 +320,12 @@ export const RecommendationsModal: React.FC<RecommendationsModalProps> = ({ onCl
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-slate-800 flex-shrink-0">
           <div>
-            <h2 className="text-lg font-bold text-white">Рекомендации по питанию</h2>
+            <h2 id="recommendations-title" className="text-lg font-bold text-white">Рекомендации по питанию</h2>
             <p className="text-xs text-slate-500 mt-0.5">ХБП 5 ст. · Перитонеальный диализ</p>
           </div>
           <button
             onClick={onClose}
+            aria-label="Закрыть рекомендации"
             className="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-xl transition-all"
           >
             <X className="w-5 h-5" />
@@ -333,6 +341,7 @@ export const RecommendationsModal: React.FC<RecommendationsModalProps> = ({ onCl
             >
               <button
                 onClick={() => toggle(section.id)}
+                aria-expanded={openId === section.id}
                 className="w-full flex items-center justify-between px-4 py-3.5 text-left"
               >
                 <div className="flex items-center gap-3">

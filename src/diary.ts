@@ -1,3 +1,4 @@
+import { normalizeExchanges } from './storageValidation';
 import { addDays, differenceInCalendarDays, endOfMonth, format, isValid, parseISO, startOfMonth } from 'date-fns';
 import type { DailyVitals, DayRecord, DialysisExchange } from './types';
 
@@ -281,11 +282,11 @@ export function buildDiary(settings: DiarySettings, history: DayRecord[], exchan
     for (const v of values) knownVitals.set(isValid(v.timestamp) ? v.id : 'legacy-' + v.date, v);
   }
   for (const day of history.slice().reverse()) {
-    for (const ex of day.exchanges ?? []) knownExchanges.set(ex.id, ex);
+    for (const ex of normalizeExchanges(day.exchanges ?? [])) knownExchanges.set(ex.id, ex);
     if (day.vitals) addVitals([day.vitals]);
     addVitals(day.vitalsHistory ?? []);
   }
-  for (const ex of exchanges) knownExchanges.set(ex.id, ex);
+  for (const ex of normalizeExchanges(exchanges)) knownExchanges.set(ex.id, ex);
   addVitals(vitals);
   const dailyExchanges = new Map<string, DialysisExchange[]>();
   const dailyVitals = new Map<string, DailyVitals[]>();

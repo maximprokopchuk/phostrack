@@ -3,55 +3,61 @@ import { PrimaryMetric, MetricLimits, ModelProvider } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { METRICS } from '../metrics';
 
-function readLegacyLimit(key: string, defaultLimit: number): number {
-  const storedLimit = Number(localStorage.getItem(key));
-  return Number.isFinite(storedLimit) && storedLimit > 0 ? storedLimit : defaultLimit;
-}
+const warning = 'Не удалось прочитать или сохранить настройки. Изменения могут не сохраниться после закрытия приложения.';
 
 export function useSettings() {
-  const [metricLimits, setMetricLimits] = useState<MetricLimits>(() => {
+  const [initial] = useState(() => {
+    let failed = false;
+    const read = (key: string) => {
+      try { return { value: localStorage.getItem(key), ok: true }; }
+      catch { failed = true; return { value: null, ok: false }; }
+    };
+    const savedLimits = read(STORAGE_KEYS.METRIC_LIMITS);
+    let limits: MetricLimits | null = null;
     try {
-      const saved = localStorage.getItem(STORAGE_KEYS.METRIC_LIMITS);
-      const parsed = JSON.parse(saved ?? 'null');
+      const parsed = JSON.parse(savedLimits.value ?? 'null');
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const limits: MetricLimits = {};
+        limits = {};
         for (const { key } of METRICS) {
           const value = parsed[key];
-          if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-            limits[key] = value;
-          }
+          if (typeof value === 'number' && Number.isFinite(value) && value > 0) limits[key] = value;
         }
-        return limits;
       }
-    } catch {}
-    return {
-      phosphorus: readLegacyLimit('phostrack_limit', 800),
-      calories: readLegacyLimit('phostrack_cal_limit', 2000),
-    };
+    } catch { /* Use legacy defaults for malformed data. */ }
+    let limitsReadable = savedLimits.ok;
+    if (!limits) {
+      const phosphorus = read('phostrack_limit');
+      const calories = read('phostrack_cal_limit');
+      limitsReadable &&= phosphorus.ok && calories.ok;
+      const legacy = (value: string | null, fallback: number) => {
+        const number = Number(value);
+        return Number.isFinite(number) && number > 0 ? number : fallback;
+      };
+      limits = { phosphorus: legacy(phosphorus.value, 800), calories: legacy(calories.value, 2000) };
+    }
+    const primary = read(STORAGE_KEYS.PRIMARY_METRIC);
+    const provider = read(STORAGE_KEYS.MODEL_PROVIDER);
+    return { limits, limitsReadable, primary, provider, failed };
   });
+  const [settingsError, setSettingsError] = useState<string | null>(initial.failed ? warning : null);
+  const [metricLimits, setMetricLimits] = useState<MetricLimits>(initial.limits);
+  const [primaryMetric, setPrimaryMetricState] = useState<PrimaryMetric>(METRICS.find(metric => metric.key === initial.primary.value)?.key ?? 'calories');
+  const [modelProvider, setModelProviderState] = useState<ModelProvider>(initial.provider.value === 'gemini' ? 'gemini' : 'llama');
 
-  const [primaryMetric, setPrimaryMetricState] = useState<PrimaryMetric>(() => {
-    const saved = localStorage.getItem(STORAGE_KEYS.PRIMARY_METRIC);
-    return METRICS.find(metric => metric.key === saved)?.key ?? 'calories';
-  });
-
-  const [modelProvider, setModelProviderState] = useState<ModelProvider>(() =>
-    localStorage.getItem(STORAGE_KEYS.MODEL_PROVIDER) === 'gemini' ? 'gemini' : 'llama'
-  );
-
+  const save = (key: string, value: string, readable: boolean) => {
+    if (!readable) { setSettingsError(warning); return; }
+    try { localStorage.setItem(key, value); } catch { setSettingsError(warning); }
+  };
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.METRIC_LIMITS, JSON.stringify(metricLimits));
+    if (initial.limitsReadable) save(STORAGE_KEYS.METRIC_LIMITS, JSON.stringify(metricLimits), true);
   }, [metricLimits]);
-
   const setPrimaryMetric = (m: PrimaryMetric) => {
     setPrimaryMetricState(m);
-    localStorage.setItem(STORAGE_KEYS.PRIMARY_METRIC, m);
+    save(STORAGE_KEYS.PRIMARY_METRIC, m, initial.primary.ok);
   };
-
   const setModelProvider = (p: ModelProvider) => {
     setModelProviderState(p);
-    localStorage.setItem(STORAGE_KEYS.MODEL_PROVIDER, p);
+    save(STORAGE_KEYS.MODEL_PROVIDER, p, initial.provider.ok);
   };
-
-  return { metricLimits, setMetricLimits, primaryMetric, setPrimaryMetric, modelProvider, setModelProvider };
+  return { metricLimits, setMetricLimits, primaryMetric, setPrimaryMetric, modelProvider, setModelProvider, settingsError };
 }

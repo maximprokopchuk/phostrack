@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { motion, AnimatePresence } from 'motion/react';
 import { METRICS, metricByKey } from '../metrics';
 import { MetricLimits, PrimaryMetric, ModelProvider } from '../types';
@@ -29,6 +30,7 @@ export function SettingsModal({
   modelProvider,
   setModelProvider,
 }: SettingsModalProps) {
+  const dialogRef = useDialogFocus(isOpen, onClose);
   return (
     <AnimatePresence>
       {isOpen && (
@@ -41,13 +43,18 @@ export function SettingsModal({
             className="absolute inset-0 bg-slate-950/80 backdrop-blur-sm"
           />
           <motion.div
+            ref={dialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="settings-title"
+            tabIndex={-1}
             initial={{ opacity: 0, y: 40 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 40 }}
             className="relative w-full sm:max-w-md bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[90vh] flex flex-col"
           >
             <div className="p-6 border-b border-slate-800 flex-shrink-0">
-              <h2 className="text-xl font-bold text-white">Настройки</h2>
+              <h2 id="settings-title" className="text-xl font-bold text-white">Настройки</h2>
             </div>
 
             <div className="overflow-y-auto flex-1 p-6 space-y-6">
@@ -108,6 +115,7 @@ export function SettingsModal({
                       <div key={m.key} className="flex items-center gap-2">
                         <span className={`text-xs font-bold w-20 flex-shrink-0 ${metricByKey[m.key].textClass}`}>{m.label}</span>
                         <input
+                          aria-label={`${m.label}, ${m.unit}`}
                           type="number"
                           min="0"
                           value={val ?? ''}
@@ -123,6 +131,7 @@ export function SettingsModal({
                           <button
                             onClick={() => setMetricLimits(prev => { const next = { ...prev }; delete next[m.key]; return next; })}
                             className="text-slate-600 hover:text-red-400 transition-colors text-xs font-bold px-1"
+                            aria-label={`Убрать лимит: ${m.label}`}
                             title="Убрать лимит"
                           >
                             ✕

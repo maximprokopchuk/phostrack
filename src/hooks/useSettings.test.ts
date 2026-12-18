@@ -69,4 +69,28 @@ describe('useSettings', () => {
     });
     expect(JSON.parse(localStorage.getItem('phostrack_metric_limits')!)).toEqual({ phosphorus: 700 });
   });
+  it('keeps unreadable keys untouched and preserves readable settings', () => {
+    localStorage.setItem('phostrack_primary_metric', 'protein');
+    const get = localStorage.getItem.bind(localStorage);
+    vi.spyOn(localStorage, 'getItem').mockImplementation(function (key) {
+      if (key === 'phostrack_metric_limits') throw new DOMException('denied', 'SecurityError');
+      return get(key);
+    });
+    const write = vi.spyOn(localStorage, 'setItem');
+    const { result } = renderHook(() => useSettings());
+    expect(result.current.primaryMetric).toBe('protein');
+    expect(result.current.settingsError).toBeTruthy();
+    act(() => result.current.setMetricLimits({ phosphorus: 500 }));
+    expect(write).not.toHaveBeenCalledWith('phostrack_metric_limits', expect.anything());
+  });
+
+  it('keeps changes in memory when writes fail', () => {
+    const { result } = renderHook(() => useSettings());
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    act(() => { result.current.setPrimaryMetric('protein'); result.current.setModelProvider('gemini'); result.current.setMetricLimits({ protein: 75 }); });
+    expect(result.current.primaryMetric).toBe('protein');
+    expect(result.current.modelProvider).toBe('gemini');
+    expect(result.current.metricLimits).toEqual({ protein: 75 });
+    expect(result.current.settingsError).toBeTruthy();
+  });
 });

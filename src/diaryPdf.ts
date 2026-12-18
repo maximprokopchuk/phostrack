@@ -8,6 +8,12 @@ export interface DiaryPatientDetails {
 }
 
 export function validateDiaryDraft(days: DiaryDay[]): string | null {
+  const manualLimits: Record<string, { label: string; min: number; max: number; unit: string }> = {
+    weight: { label: 'Вес', min: 20, max: 250, unit: 'кг' },
+    temperature: { label: 'Температура тела', min: 35, max: 42, unit: '°C' },
+    systolic: { label: 'Верхнее АД', min: 60, max: 250, unit: 'мм рт. ст.' },
+    diastolic: { label: 'Нижнее АД', min: 40, max: 150, unit: 'мм рт. ст.' },
+  };
   for (const day of days) {
     for (const row of [...day.exchanges, ...day.measurements]) {
       for (const [key, raw] of Object.entries(row)) {
@@ -19,9 +25,13 @@ export function validateDiaryDraft(days: DiaryDay[]): string | null {
         } else if (key !== 'solutionType' && key !== 'color') {
           const value = Number(cell.value);
           if (!Number.isFinite(value) || (key !== 'uf' && value < 0)) return `Проверьте числовые значения за ${displayDate(day.date)}.`;
+          const limits = manualLimits[key];
+          if (cell.source === 'manual' && limits && (value < limits.min || value > limits.max)) {
+            return `${limits.label} за ${displayDate(day.date)}: ${cell.value} ${limits.unit}. Допустимо в форме: ${limits.min}–${limits.max} ${limits.unit}.`;
+          }
         }
       }
-      if ('systolic' in row && (row.systolic.source === 'manual' || row.diastolic.source === 'manual')) {
+      if ('systolic' in row && [row.systolic, row.diastolic].some(cell => cell.source === 'manual' || cell.source === 'average' || cell.estimated)) {
         if (Boolean(row.systolic.value) !== Boolean(row.diastolic.value)) return `Укажите оба значения давления за ${displayDate(day.date)} или оставьте оба пустыми.`;
         if (row.systolic.value && (!Number.isInteger(Number(row.systolic.value)) || !Number.isInteger(Number(row.diastolic.value)) || Number(row.systolic.value) <= Number(row.diastolic.value))) return `Проверьте давление за ${displayDate(day.date)}: верхнее должно быть выше нижнего.`;
       }

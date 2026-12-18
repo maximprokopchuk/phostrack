@@ -20,7 +20,7 @@ export default function App() {
   const [isRecommendationsOpen, setIsRecommendationsOpen] = useState(false);
   const [isCloseDayOpen, setIsCloseDayOpen] = useState(false);
 
-  const { metricLimits, setMetricLimits, primaryMetric, setPrimaryMetric, modelProvider, setModelProvider } = useSettings();
+  const { metricLimits, setMetricLimits, primaryMetric, setPrimaryMetric, modelProvider, setModelProvider, settingsError } = useSettings();
   const { logs, stats, dayStart, dayHistory, storageError, addFood, deleteFood, closeDay } = useDayStore(metricLimits);
 
   // Force dark mode
@@ -41,7 +41,7 @@ export default function App() {
       />
 
       <main className="max-w-2xl mx-auto px-4 pt-8 pb-24" style={{ paddingBottom: 'calc(6rem + env(safe-area-inset-bottom, 0px))' }}>
-        {storageError && <p role="alert" className="mb-5 rounded-xl border border-red-800 bg-red-950/50 p-4 text-sm text-red-200">{storageError}</p>}
+        {(storageError || settingsError) && <p role="alert" className="mb-5 rounded-xl border border-red-800 bg-red-950/50 p-4 text-sm text-red-200">{storageError ?? settingsError}</p>}
         <AnimatePresence mode="wait">
           {activeTab === 'phosphorus' && (
             <motion.div

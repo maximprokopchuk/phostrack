@@ -83,6 +83,8 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric, mo
       <form onSubmit={handleTextEstimate} className="relative group">
         <input
           type="text"
+          aria-label="Описание еды"
+          disabled={isEstimating}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Что вы съели? (например, '2 яйца и тост')"
@@ -104,6 +106,7 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric, mo
           )}
           <button
             type="submit"
+            aria-label="Оценить"
             disabled={isEstimating || !input.trim()}
             className="px-4 py-2 bg-emerald-600 text-white rounded-xl font-medium hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-2"
           >
@@ -145,6 +148,7 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric, mo
             
             <button 
               onClick={() => setEstimate(null)}
+              aria-label="Отменить добавление блюда"
               className="absolute top-3 right-3 text-slate-400 hover:text-slate-200"
             >
               <X className="w-4 h-4" />
