@@ -19,10 +19,23 @@ describe('PDF diary', () => {
     expect(table.at(-1)).toEqual([
       { content: 'За сутки', colSpan: 3 },
       { content: 'УФ, мл: 250*', colSpan: 5 },
-      { content: 'Диурез, мл: 0', colSpan: 4 },
+      { content: 'Диурез, мл: 0', colSpan: 3 },
     ]);
     expect(JSON.stringify(table)).not.toMatch(/†|Средние|Правки/);
     expect(table.slice(0, -1).every(row => row[0] === '18.12.2026')).toBe(true);
+  });
+
+  it('labels the first row of a planned day and prints measurements without their time', () => {
+    const [day] = buildDiary(settings, [], [], [], now);
+    day.measurements[0].time = manual('14:37');
+    day.measurements[0].systolic = manual('130');
+    day.measurements[0].diastolic = manual('80');
+    const rows = diaryTableRows([{ ...day, date: '2026-12-31', planned: true }]);
+    expect(rows[0][0]).toBe('31.12.2026\nплан');
+    expect(rows[1][0]).toBe('31.12.2026');
+    expect(rows[0]).toHaveLength(11);
+    expect(rows[0]).toContain('130/80');
+    expect(rows.flat()).not.toContain('14:37');
   });
 
   it('keeps the estimate mark on edited estimates and their daily UF total', () => {
@@ -66,6 +79,7 @@ describe('PDF diary', () => {
     for (const [index, page] of pages.entries()) {
       expect(page.includes(encoded('Полис ОМС'))).toBe(index === 0);
       expect(page).toContain(encoded('Период:'));
+      expect(page).not.toContain(encoded('Замер'));
       expect(page).toContain(encoded('NephroLog · ' + (index + 1)));
       expect(page).toContain(encoded('За сутки'));
     }

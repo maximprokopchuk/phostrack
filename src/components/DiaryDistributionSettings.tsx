@@ -48,7 +48,7 @@ export function DiaryDistributionSettings({ settings, onChange }: Props) {
       </fieldset>
       <fieldset className="space-y-3 border-t border-slate-800 pt-4">
         <legend className="font-bold text-sm pt-4">Давление: низкие и высокие значения</legend>
-        <p className="text-xs text-slate-400">Верхнее и нижнее давление изменяются согласованно в заданных пределах.</p>
+        <p className="text-xs text-slate-400">Верхнее и нижнее давление изменяются согласованно в заданных пределах, с округлением до 10 мм рт. ст.</p>
         <div className="grid grid-cols-2 gap-3">
           {numberField('systolicMin', 'Верхнее АД: от, мм рт. ст.')}{numberField('systolicMax', 'Верхнее АД: до, мм рт. ст.')}
           {numberField('diastolicMin', 'Нижнее АД: от, мм рт. ст.')}{numberField('diastolicMax', 'Нижнее АД: до, мм рт. ст.')}

@@ -54,10 +54,11 @@ test('records measurements, preserves facts in the editable diary, and downloads
 });
 
 test('exports a whole month and keeps a stale preview from being downloaded', async ({ page }, testInfo) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 18, 12));
   await page.goto('/');
   await page.getByRole('button', { name: 'История', exact: true }).click();
   await page.getByRole('button', { name: /Скачать дневник в PDF/ }).click();
-  await page.getByRole('button', { name: 'Прошлый месяц' }).click();
+  await page.getByRole('button', { name: 'Текущий месяц' }).click();
   await page.getByLabel('Заполнять пропуски по настройкам').check();
   await page.getByLabel('Варьировать заполнение в заданных пределах').check();
   const ranges = [[80, 160], [130, 230], [150, 250], [90, 180]];
@@ -99,6 +100,8 @@ test('exports a whole month and keeps a stale preview from being downloaded', as
   const firstMeasurement = page.getByRole('group', { name: /^Измерение / }).first();
   const systolic = Number(await firstMeasurement.getByLabel('Верхнее АД', { exact: true }).inputValue());
   const diastolic = Number(await firstMeasurement.getByLabel('Нижнее АД', { exact: true }).inputValue());
+  expect(systolic % 10).toBe(0);
+  expect(diastolic % 10).toBe(0);
   expect(systolic).toBeGreaterThanOrEqual(100);
   expect(systolic).toBeLessThanOrEqual(145);
   expect(diastolic).toBeGreaterThanOrEqual(60);
@@ -106,6 +109,13 @@ test('exports a whole month and keeps a stale preview from being downloaded', as
   expect(Number(await firstMeasurement.getByLabel('Вес, кг', { exact: true }).inputValue())).toBe(72);
   await dateButtons.first().click();
   await dateButtons.last().click();
+  await expect(dateButtons).toHaveCount(31);
+  await expect(dateButtons.last()).toContainText('31 декабря 2026');
+  await expect(dateButtons.last()).toContainText('расчётный план');
+  await expect(page.getByRole('group', { name: /^Обмен / })).toHaveCount(4);
+  for (const row of await page.getByRole('group', { name: /^Обмен / }).all()) {
+    expect(await row.getByLabel('УФ, мл', { exact: true }).inputValue()).not.toBe('');
+  }
   expect(Number(await page.getByRole('group', { name: /^Измерение / }).first().getByLabel('Вес, кг', { exact: true }).inputValue())).toBe(70);
   await page.screenshot({ path: testInfo.outputPath('distribution-preview.png'), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

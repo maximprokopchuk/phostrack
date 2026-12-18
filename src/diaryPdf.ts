@@ -50,9 +50,10 @@ export function diaryTableRows(days: DiaryDay[]): RowInput[] {
           ? v.systolic.value + '/' + v.diastolic.value + '*'
           : pdfText(v.systolic) + '/' + pdfText(v.diastolic);
       }
-      return [displayDate(day.date), String(index + 1), pdfText(ex?.time), pdfText(ex?.solutionType),
+      const date = displayDate(day.date) + (day.planned && index === 0 ? '\nплан' : '');
+      return [date, String(index + 1), pdfText(ex?.time), pdfText(ex?.solutionType),
         pdfText(ex?.fillVolume), pdfText(ex?.drainVolume), pdfText(ex?.color), pdfText(ex?.uf),
-        pdfText(v?.time), pressure, pdfText(v?.weight), pdfText(v?.temperature)];
+        pressure, pdfText(v?.weight), pdfText(v?.temperature)];
     });
     const uf = day.exchanges.map(ex => ex.uf).filter(cell => cell.value !== '');
     const total = uf.length ? String(Number(uf.reduce((sum, cell) => sum + Number(cell.value), 0).toFixed(2)))
@@ -60,7 +61,7 @@ export function diaryTableRows(days: DiaryDay[]): RowInput[] {
     rows.push([
       { content: 'За сутки', colSpan: 3 },
       { content: 'УФ, мл: ' + total, colSpan: 5 },
-      { content: 'Диурез, мл: ' + pdfText(day.diuresis), colSpan: 4 },
+      { content: 'Диурез, мл: ' + pdfText(day.diuresis), colSpan: 3 },
     ]);
     return rows;
   });
@@ -76,14 +77,17 @@ export function createDiaryPdf(days: DiaryDay[], patientName: string, fontBase64
   doc.setFont('DejaVuSans', 'normal');
   doc.setProperties({ title: 'Дневник перитонеального диализа', creator: 'NephroLog' });
   const period = displayDate(days[0].date) + ' — ' + displayDate(days[days.length - 1].date);
+  const legend = days.some(day => day.planned)
+    ? '* — расчётное заполнение; будущие даты — план. «—» — нет данных.'
+    : '* — расчётное заполнение. «—» — нет данных.';
   const options: UserOptions = {
-    head: [['Дата', '№', 'Обмен\nвремя', '№ / %\nраствора', 'Введено\nмл', 'Выведено\nмл', 'Цвет\nраствора', 'УФ\nмл', 'Замер\nвремя', 'Давление\nмм рт. ст.', 'Вес\nкг', 'Темп.\n°C']],
+    head: [['Дата', '№', 'Обмен\nвремя', '№ / %\nраствора', 'Введено\nмл', 'Выведено\nмл', 'Цвет\nраствора', 'УФ\nмл', 'Давление\nмм рт. ст.', 'Вес\nкг', 'Темп.\n°C']],
     margin: { left: 10, right: 10, bottom: 14, top: 10 },
     styles: { font: 'DejaVuSans', fontStyle: 'normal', fontSize: 8, cellPadding: 1.5, overflow: 'linebreak', textColor: [30, 41, 59], lineColor: [190, 200, 210], lineWidth: 0.1 },
     headStyles: { fillColor: [235, 239, 242], textColor: [20, 30, 40], fontStyle: 'normal' },
     bodyStyles: { fillColor: 255 },
     alternateRowStyles: { fillColor: 255 },
-    columnStyles: Object.fromEntries([25, 10, 21, 27, 22, 22, 28, 21, 21, 29, 26, 25].map((cellWidth, i) => [i, { cellWidth }])),
+    columnStyles: Object.fromEntries([25, 10, 21, 27, 22, 22, 32, 24, 35, 30, 29].map((cellWidth, i) => [i, { cellWidth }])),
   };
 
   function pageHeader(first: boolean) {
@@ -109,7 +113,7 @@ export function createDiaryPdf(days: DiaryDay[], patientName: string, fontBase64
       fields(field('ФИО', patientName));
     }
     doc.setFontSize(7);
-    doc.text('* — расчётное заполнение. «—» — нет данных.', 10, y);
+    doc.text(legend, 10, y);
     doc.text('NephroLog · ' + doc.getNumberOfPages(), 287, 203, { align: 'right' });
     return y + 3;
   }

@@ -52,6 +52,7 @@ export interface DiaryMeasurement {
 
 export interface DiaryDay {
   date: string;
+  planned?: boolean;
   exchanges: DiaryExchange[];
   measurements: DiaryMeasurement[];
   diuresis?: DiaryCell;
@@ -100,6 +101,10 @@ export function validateDiarySettings(settings: DiarySettings): string | null {
     if (upper || lower) {
       if (!/^\d+$/.test(upper) || !/^\d+$/.test(lower) || Number(upper) <= Number(lower)) {
         return 'Введите давление двумя целыми числами. Верхнее должно быть выше нижнего.';
+      }
+      const hasPressureRange = settings.distribution?.enabled && hasValue(settings.distribution.systolicMin);
+      if (!hasPressureRange && Math.round(Number(upper) / 10) <= Math.round(Number(lower) / 10)) {
+        return 'После округления давления до 10 верхнее значение должно быть выше нижнего.';
       }
     }
     const error = validateDistribution(settings);
@@ -190,12 +195,16 @@ function measurementRows(settings: DiarySettings, real: DailyVitals[], date: str
   const average = (value: string, needed: boolean) => cell(fill && needed ? value.replace(',', '.') : '', 'average');
   const template = Array.from({ length: count }, (_, i) => {
     let { systolic, diastolic, weight, temperature } = settings;
+    if (hasValue(systolic)) systolic = String(Math.round(numberValue(systolic) / 10) * 10);
+    if (hasValue(diastolic)) diastolic = String(Math.round(numberValue(diastolic) / 10) * 10);
     if (distribution && pressureRange && i < missingPressure) {
       const q = sample(distribution.seed, date, i, 'pressure');
-      const systolicMin = numberValue(distribution.systolicMin);
-      const diastolicMin = numberValue(distribution.diastolicMin);
-      systolic = String(systolicMin + Math.round((numberValue(distribution.systolicMax) - systolicMin) * q));
-      diastolic = String(diastolicMin + Math.round((numberValue(distribution.diastolicMax) - diastolicMin) * q));
+      const systolicMin = Math.ceil(numberValue(distribution.systolicMin) / 10);
+      const diastolicMin = Math.ceil(numberValue(distribution.diastolicMin) / 10);
+      const systolicMax = Math.floor(numberValue(distribution.systolicMax) / 10);
+      const diastolicMax = Math.floor(numberValue(distribution.diastolicMax) / 10);
+      systolic = String((systolicMin + Math.round((systolicMax - systolicMin) * q)) * 10);
+      diastolic = String((diastolicMin + Math.round((diastolicMax - diastolicMin) * q)) * 10);
     }
     if (distribution && temperatureRange && i < missingTemperature) {
       const q = sample(distribution.seed, date, i, 'temperature');
@@ -259,10 +268,10 @@ export function buildDiary(settings: DiarySettings, history: DayRecord[], exchan
   const today = dateKey(now);
   for (let cursor = parseISO(settings.startDate); dateKey(cursor) <= settings.endDate; cursor = addDays(cursor, 1)) {
     const date = dateKey(cursor);
-    const fill = settings.fillMissing && date <= today;
+    const fill = settings.fillMissing;
     const ex = (dailyExchanges.get(date) ?? []).sort((a, b) => a.timestamp - b.timestamp);
     const measurements = (dailyVitals.get(date) ?? []).sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
-    days.push({ date, diuresis: cell(), exchanges: exchangeRows(settings, ex, date, fill), measurements: measurementRows(settings, measurements, date, fill) });
+    days.push({ date, ...(fill && date > today ? { planned: true } : {}), diuresis: cell(), exchanges: exchangeRows(settings, ex, date, fill), measurements: measurementRows(settings, measurements, date, fill) });
     if (date === settings.endDate) break;
   }
   return days;

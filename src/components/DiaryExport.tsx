@@ -118,7 +118,7 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
     <div className="glass-card rounded-2xl p-4 space-y-4">
       <h3 className="font-bold">2. Заполнение пропусков</h3>
       <label className="flex gap-3 items-center min-h-11 cursor-pointer"><input type="checkbox" checked={settings.fillMissing} onChange={e => update('fillMissing', e.target.checked)} className="w-5 h-5 accent-emerald-500" /><span>Заполнять пропуски по настройкам</span></label>
-      <p className="text-sm text-slate-400">Внесённые записи сохраняются. Расчётное заполнение отмечается звёздочкой (*). Будущие дни остаются пустыми.</p>
+      <p className="text-sm text-slate-400">Заполняется весь выбранный период. Внесённые записи сохраняются, расчётное заполнение отмечается звёздочкой (*), будущие даты — как план.</p>
       <label className="block text-sm">Обменов в день<input type="number" min="1" max="12" value={settings.exchangeTimes.length} onChange={e => {
         const n = Math.min(12, Math.max(1, Number(e.target.value) || 1));
         setSettings(prev => ({ ...prev,
@@ -133,6 +133,7 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
         <p className="text-xs text-slate-400">УФ указывается за один обмен. Итог за сутки рассчитывается автоматически.</p>
         <label className="block text-sm">Раствор<input type="text" maxLength={40} value={settings.solutionType} onChange={e => update('solutionType', e.target.value)} placeholder="Не заполнять" className="block mt-1 w-full px-3 py-2 rounded-xl" /></label>
         <div className="border-t border-slate-800 pt-4 grid grid-cols-2 gap-3">{field('systolic', 'Верхнее АД, мм рт. ст.')}{field('diastolic', 'Нижнее АД, мм рт. ст.')}</div>
+        <p className="text-xs text-slate-400">Расчётное давление округляется до 10 мм рт. ст. Внесённые измерения не округляются.</p>
         <div className="grid grid-cols-2 gap-3">{field('weight', settings.distribution?.enabled ? 'Вес в начале периода, кг' : 'Вес по умолчанию, кг')}{field('temperature', 'Температура тела, °C')}</div>
         <DiaryDistributionSettings settings={settings} onChange={value => update('distribution', value)} />
       </div>}
@@ -144,7 +145,7 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
       <p className="text-sm text-slate-400">{draft.length} дней. Раскройте дату, чтобы изменить значения, добавить или удалить строки.</p>
       {stale && <p role="status" className="rounded-xl bg-amber-950/40 p-3 text-amber-200 text-sm">Настройки изменились. Пересоберите предпросмотр перед скачиванием.</p>}
       {draft.map((day, di) => <div key={day.date} className="glass-card rounded-2xl p-4">
-        <button aria-expanded={expandedDates.has(day.date)} className="w-full text-left min-h-11 font-bold py-1" onClick={() => setExpandedDates(prev => { const next = new Set(prev); if (next.has(day.date)) next.delete(day.date); else next.add(day.date); return next; })}>{format(new Date(`${day.date}T12:00:00`), 'd MMMM yyyy', { locale: ru })} <span className="font-normal text-xs text-slate-400">· обмены и измерения</span></button>
+        <button aria-expanded={expandedDates.has(day.date)} className="w-full text-left min-h-11 font-bold py-1" onClick={() => setExpandedDates(prev => { const next = new Set(prev); if (next.has(day.date)) next.delete(day.date); else next.add(day.date); return next; })}>{format(new Date(`${day.date}T12:00:00`), 'd MMMM yyyy', { locale: ru })} <span className="font-normal text-xs text-slate-400">· {day.planned ? 'расчётный план' : 'обмены и измерения'}</span></button>
         {expandedDates.has(day.date) && <div className="space-y-4 mt-4">
           <h4 className="text-sm font-bold text-emerald-400">Обмены</h4>
           {day.exchanges.map((row, ri) => <div role="group" aria-label={`Обмен ${ri + 1} за ${day.date}`} key={row.id} className="border border-slate-700 rounded-xl p-3 space-y-3">

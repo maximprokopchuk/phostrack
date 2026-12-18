@@ -8,11 +8,13 @@ const exchange: DialysisExchange = { id: 'a', timestamp: +now, fillVolume: 1000,
 const vital = { id: 'b', date: '2024-02-28', systolic: 120, diastolic: 79, weight: 0, temperature: 0 };
 
 describe('diary', () => {
-  it('uses the entire local month and leaves future slots blank', () => {
+  it('uses the entire local month and fills future slots as a plan', () => {
     expect(createDiarySettings(now)).toMatchObject({ startDate: '2024-02-01', endDate: '2024-02-29', fillMissing: false, pressureCount: 2 });
     const [today, tomorrow] = buildDiary(settings, [], [], [], now);
     expect(diaryCellText(today.exchanges[0].uf)).toBe('50*');
-    expect(diaryCellText(tomorrow.exchanges[0].time)).toBe('—');
+    expect(diaryCellText(tomorrow.exchanges[0].time)).toBe('12:00*');
+    expect(today.planned).toBeUndefined();
+    expect(tomorrow.planned).toBe(true);
   });
 
   it('keeps all real exchanges, preserves signed and zero UF, and resolves archived duplicates', () => {
@@ -71,18 +73,18 @@ describe('archive precedence and matching', () => {
     const values = (field: 'time' | 'systolic' | 'diastolic' | 'weight' | 'temperature') =>
       day.measurements.map(row => diaryCellText(row[field]));
     expect(values('time')).toEqual(['12:00', '12:01', '12:02', '—', '—', '—']);
-    expect(values('systolic')).toEqual(['121', '—', '—', '119*', '—', '—']);
-    expect(values('diastolic')).toEqual(['77', '—', '—', '73*', '—', '—']);
+    expect(values('systolic')).toEqual(['121', '—', '—', '120*', '—', '—']);
+    expect(values('diastolic')).toEqual(['77', '—', '—', '70*', '—', '—']);
     expect(values('weight')).toEqual(['—', '80', '—', '79*', '79*', '79*']);
     expect(values('temperature')).toEqual(['36.3', '37.3', '38.3', '—', '—', '—']);
   });
 
-  it('leaves every future-day template cell empty with averages enabled', () => {
+  it('fills configured future-day values when filling is enabled', () => {
     const [, future] = buildDiary({ ...settings, weight: '80', temperature: '36.7', systolic: '120', diastolic: '80',
       solutionType: 'A', fillVolume: '2000' }, [], [], [], now);
-    for (const row of [...future.exchanges, ...future.measurements]) {
-      for (const [key, value] of Object.entries(row)) if (key !== 'id') expect(value).toEqual({ value: '', source: 'empty' });
-    }
+    expect(future.planned).toBe(true);
+    expect(future.exchanges[0]).toMatchObject({ time: { value: '12:00', source: 'average' }, uf: { value: '50', source: 'average' }, drainVolume: { value: '2050', source: 'average' } });
+    expect(future.measurements[0]).toMatchObject({ systolic: { value: '120', source: 'average' }, diastolic: { value: '80', source: 'average' }, weight: { value: '80', source: 'average' }, temperature: { value: '36.7', source: 'average' } });
   });
 
   it.each([
@@ -127,7 +129,7 @@ it('keeps template pressure separate from the timestamp of a real weight reading
   const reading = { ...vital, weight: 75, systolic: 0, diastolic: 0, timestamp };
   const [day] = buildDiary({ ...settings, systolic: '119', diastolic: '81' }, [], [], [reading], now);
   expect(day.measurements.map(row => [row.time, row.weight, row.systolic, row.diastolic].map(diaryCellText))).toEqual([
-    ['18:24', '75', '—', '—'], ['—', '—', '119*', '81*'],
+    ['18:24', '75', '—', '—'], ['—', '—', '120*', '80*'],
   ]);
 });
 
@@ -226,16 +228,16 @@ describe('generated distributions', () => {
     expect(days.every(day => day.exchanges.find(row => row.id.endsWith('-0'))?.uf.value === '125')).toBe(true);
   });
 
-  it('preserves recorded measurements and leaves generated cells blank on future days', () => {
+  it('preserves recorded measurements and fills generated future cells as a plan', () => {
     const recorded = { ...vital, timestamp: +now, weight: 79.4, temperature: 36.1 };
     const [day, future] = buildDiary({ ...variable, startDate: '2024-02-28' }, [], [], [recorded], now);
     expect(day.measurements[0]).toMatchObject({
       time: { value: '12:00', source: 'recorded' }, weight: { value: '79.4', source: 'recorded' },
       systolic: { value: '120', source: 'recorded' }, temperature: { value: '36.1', source: 'recorded' },
     });
-    for (const row of [...future.exchanges, ...future.measurements]) {
-      for (const [key, value] of Object.entries(row)) if (key !== 'id') expect(value).toEqual({ value: '', source: 'empty' });
-    }
+    expect(future.planned).toBe(true);
+    expect(future.exchanges.every(row => row.uf.source === 'average' && row.uf.value !== '')).toBe(true);
+    expect(future.measurements[0].weight.value).toBe('77.25');
   });
 
   it.each([
@@ -249,5 +251,48 @@ describe('generated distributions', () => {
     expect(validateDiarySettings({ ...variable, distribution })).toBeTruthy();
     expect(validateDiarySettings({ ...variable, distribution: { ...distribution, enabled: false } })).toBeNull();
     expect(validateDiarySettings({ ...variable, distribution, fillMissing: false })).toBeNull();
+  });
+});
+
+describe('full-period filling and pressure rounding', () => {
+  const december18 = new Date(2026, 11, 18, 12);
+  const monthSettings = { ...createDiarySettings(december18), fillMissing: true, averageUF: '150', fillVolume: '2000', systolic: '127', diastolic: '87', weight: '89', temperature: '36.6' };
+
+  it('fills all 31 December days on December 18, preserving the original pressure reading', () => {
+    const recorded = { id: 'real', date: '2026-12-18', timestamp: +december18, systolic: 127, diastolic: 87, weight: 0, temperature: 0 };
+    const days = buildDiary(monthSettings, [], [], [recorded], december18);
+    expect(days).toHaveLength(31);
+    expect(days.filter(day => day.planned)).toHaveLength(13);
+    expect(days.every(day => day.exchanges.length === 4 && day.exchanges.every(row => row.uf.value === '150'))).toBe(true);
+    const last = days.at(-1)!;
+    expect(last.date).toBe('2026-12-31');
+    expect(last.measurements[0]).toMatchObject({ systolic: { value: '130', source: 'average' }, diastolic: { value: '90', source: 'average' }, weight: { value: '89' }, temperature: { value: '36.6' } });
+    expect(days[17].measurements.find(row => row.id === 'real')).toMatchObject({ systolic: { value: '127', source: 'recorded' }, diastolic: { value: '87', source: 'recorded' } });
+  });
+
+  it('keeps future slots blank when filling is disabled', () => {
+    const days = buildDiary({ ...monthSettings, fillMissing: false }, [], [], [], december18);
+    expect(days.at(-1)?.planned).toBeUndefined();
+    expect(days.at(-1)?.exchanges.every(row => row.uf.source === 'empty' && row.time.value === '')).toBe(true);
+  });
+
+  it('rounds every generated range pressure to tens within the configured bounds', () => {
+    const distribution = { ...createDiaryDistribution(), enabled: true, systolicMin: '113', systolicMax: '147', diastolicMin: '73', diastolicMax: '97' };
+    const days = buildDiary({ ...monthSettings, distribution }, [], [], [], december18);
+    for (const reading of days.flatMap(day => day.measurements)) {
+      const upper = Number(reading.systolic.value);
+      const lower = Number(reading.diastolic.value);
+      expect(upper % 10).toBe(0); expect(lower % 10).toBe(0);
+      expect(upper).toBeGreaterThanOrEqual(113); expect(upper).toBeLessThanOrEqual(147);
+      expect(lower).toBeGreaterThanOrEqual(73); expect(lower).toBeLessThanOrEqual(97);
+      expect(upper).toBeGreaterThan(lower);
+    }
+  });
+
+  it('rejects pressure defaults or ranges that cannot stay valid after rounding', () => {
+    expect(validateDiarySettings({ ...monthSettings, systolic: '111', diastolic: '110' })).toMatch(/округления/);
+    const distribution = { ...createDiaryDistribution(), enabled: true, systolicMin: '111', systolicMax: '119', diastolicMin: '60', diastolicMax: '70' };
+    expect(validateDiarySettings({ ...monthSettings, distribution })).toMatch(/кратные 10/);
+    expect(validateDiarySettings({ ...monthSettings, distribution: { ...distribution, systolicMin: '111', systolicMax: '139', diastolicMin: '110', diastolicMax: '138' } })).toMatch(/округления/);
   });
 });

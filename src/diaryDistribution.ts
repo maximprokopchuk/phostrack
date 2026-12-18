@@ -64,6 +64,14 @@ export function validateDistribution(settings: DiarySettings): string | null {
       || numberValue(d.systolicMax) <= numberValue(d.diastolicMax))) {
     return 'Укажите обе границы верхнего и нижнего давления. Верхнее должно быть выше нижнего на каждой границе.';
   }
+  if (pressure.some(hasValue)) {
+    const upperMin = Math.ceil(numberValue(d.systolicMin) / 10);
+    const upperMax = Math.floor(numberValue(d.systolicMax) / 10);
+    const lowerMin = Math.ceil(numberValue(d.diastolicMin) / 10);
+    const lowerMax = Math.floor(numberValue(d.diastolicMax) / 10);
+    if (upperMin > upperMax || lowerMin > lowerMax) return 'Диапазон давления должен содержать значения, кратные 10.';
+    if (upperMin <= lowerMin || upperMax <= lowerMax) return 'После округления до 10 верхнее давление должно оставаться выше нижнего на обеих границах.';
+  }
   if (!rangeIsValid(d.temperatureMin, d.temperatureMax, 35, 42)) return 'Укажите диапазон температуры от 35 до 42 °C.';
   if (hasValue(d.weightEnd) && (!isNumeric(d.weightEnd) || numberValue(d.weightEnd) < 20 || numberValue(d.weightEnd) > 250)) {
     return 'Укажите конечный вес от 20 до 250 кг.';
