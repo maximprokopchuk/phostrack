@@ -8,19 +8,33 @@ const settings = { ...createDiarySettings(now), startDate: '2026-12-18', endDate
 const manual = (value: string): DiaryCell => ({ value, source: 'manual' });
 
 describe('PDF diary', () => {
-  it('uses the edited values and provenance in the table, and separates daily UF sources', () => {
+  it('prints edited values plainly and marks estimated UF in the daily subtotal', () => {
     const days = buildDiary(settings, [], [{ id: 'real', timestamp: +now, fillVolume: 2000, drainVolume: 1950, uf: -50, solutionType: '1.5%' }], [], now);
     days[0].exchanges[0].color = manual('прозрачный');
     days[0].measurements[0].weight = manual('72.4');
     days[0].diuresis = manual('0');
     const table = diaryTableRows(days);
-    expect(table.flat()).toContain('прозрачный†');
-    expect(table.flat()).toContain('72.4†');
-    expect(table.flat()).toContain('0†');
-    expect(table.at(-1)).toContain('Записи: -50');
-    expect(table.at(-1)).toContain('Средние*: 300');
-    expect(table.at(-1)).toContain('250*');
-    expect(table.every(row => row[0] === '18.12.2026')).toBe(true);
+    expect(table.flat()).toContain('прозрачный');
+    expect(table.flat()).toContain('72.4');
+    expect(table.at(-1)).toEqual([
+      { content: 'За сутки', colSpan: 3 },
+      { content: 'УФ, мл: 250*', colSpan: 5 },
+      { content: 'Диурез, мл: 0', colSpan: 4 },
+    ]);
+    expect(JSON.stringify(table)).not.toMatch(/†|Средние|Правки/);
+    expect(table.slice(0, -1).every(row => row[0] === '18.12.2026')).toBe(true);
+  });
+
+  it('keeps the estimate mark on edited estimates and their daily UF total', () => {
+    const [day] = buildDiary(settings, [], [], [], now);
+    day.exchanges = [day.exchanges[0]];
+    day.exchanges[0].uf = { value: '81', source: 'manual', estimated: true };
+    day.exchanges[0].color = manual('светлый');
+    const rows = diaryTableRows([day]);
+    expect(rows.flat()).toContain('81*');
+    expect(rows.flat()).toContain('светлый');
+    expect(rows.at(-1)).toContainEqual({ content: 'УФ, мл: 81*', colSpan: 5 });
+    expect(JSON.stringify(rows)).not.toContain('†');
   });
 
   it('preserves partial legacy blood pressure and validates manual edits', () => {
@@ -45,5 +59,34 @@ describe('PDF diary', () => {
     expect(doc.getNumberOfPages()).toBeGreaterThan(1);
     expect(pdf).toContain('/ToUnicode');
     expect(pdf).toContain('/FontFile2');
+    // jsPDF stores the embedded font's glyph IDs in each page's text operators.
+    const fontData = doc.getFont().metadata as unknown as { characterToGlyph(code: number): number };
+    const encoded = (text: string) => Array.from(text, ch => fontData.characterToGlyph(ch.charCodeAt(0)).toString(16).padStart(4, '0')).join('');
+    const pages = (doc.internal.pages as unknown as string[][]).slice(1).map(operators => operators.join('\n'));
+    for (const [index, page] of pages.entries()) {
+      expect(page.includes(encoded('Полис ОМС'))).toBe(index === 0);
+      expect(page).toContain(encoded('Период:'));
+      expect(page).toContain(encoded('NephroLog · ' + (index + 1)));
+      expect(page).toContain(encoded('За сутки'));
+    }
+    for (let day = 1; day <= 31; day++) {
+      // The period in the page banner also contains the first and last dates.
+      if (day === 1 || day === 31) continue;
+      const date = String(day).padStart(2, '0') + '.12.2026';
+      expect(pages.filter(page => page.includes(encoded(date)))).toHaveLength(1);
+    }
   });
+  it('keeps the subtotal with readings when a single day spans several pages', () => {
+    const days = buildDiary(settings, [], [], [], now);
+    const exchange = days[0].exchanges[0];
+    days[0].exchanges = Array.from({ length: 60 }, (_, i) => ({ ...exchange, id: String(i) }));
+    const doc = createDiaryPdf(days, '', readFileSync('public/fonts/DejaVuSans.ttf').toString('base64'));
+    const pages = (doc.internal.pages as unknown as string[][]).slice(1).map(operators => operators.join('\n'));
+    const font = doc.getFont().metadata as unknown as { characterToGlyph(code: number): number };
+    const encode = (s: string) => Array.from(s, c => font.characterToGlyph(c.charCodeAt(0)).toString(16).padStart(4, '0')).join('');
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.at(-1)).toContain('<' + encode('60') + '> Tj');
+    expect(pages.at(-1)).toContain('<' + encode('За сутки') + '> Tj');
+  });
+
 });

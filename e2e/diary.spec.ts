@@ -25,8 +25,8 @@ test('records measurements, preserves facts in the editable diary, and downloads
   const today = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; });
   await page.getByLabel('Начало периода').fill(today);
   await page.getByLabel('Конец периода').fill(today);
-  await page.getByLabel('Заполнить заданными средними').check();
-  await page.getByLabel('Средняя УФ за обмен, мл').fill('150');
+  await page.getByLabel('Заполнять пропуски по настройкам').check();
+  await page.getByLabel('УФ за обмен по умолчанию, мл').fill('150');
   await page.getByLabel('Верхнее АД, мм рт. ст.').fill('120');
   await page.getByLabel('Нижнее АД, мм рт. ст.').fill('80');
   await page.getByRole('button', { name: 'Подготовить предпросмотр' }).click();
@@ -53,21 +53,67 @@ test('records measurements, preserves facts in the editable diary, and downloads
   expect(errors).toEqual([]);
 });
 
-test('exports a whole month and keeps a stale preview from being downloaded', async ({ page }) => {
+test('exports a whole month and keeps a stale preview from being downloaded', async ({ page }, testInfo) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'История', exact: true }).click();
   await page.getByRole('button', { name: /Скачать дневник в PDF/ }).click();
   await page.getByRole('button', { name: 'Прошлый месяц' }).click();
+  await page.getByLabel('Заполнять пропуски по настройкам').check();
+  await page.getByLabel('Варьировать заполнение в заданных пределах').check();
+  const ranges = [[80, 160], [130, 230], [150, 250], [90, 180]];
+  for (const [index, [min, max]] of ranges.entries()) {
+    await page.getByLabel(`УФ обмена ${index + 1}: от, мл`).fill(String(min));
+    await page.getByLabel(`УФ обмена ${index + 1}: до, мл`).fill(String(max));
+  }
+  await page.getByLabel('Объём заливки, мл').fill('2000');
+  await page.getByLabel('Верхнее АД: от, мм рт. ст.').fill('100');
+  await page.getByLabel('Верхнее АД: до, мм рт. ст.').fill('145');
+  await page.getByLabel('Нижнее АД: от, мм рт. ст.').fill('60');
+  await page.getByLabel('Нижнее АД: до, мм рт. ст.').fill('90');
+  await page.getByLabel('Сдвиг времени, ±мин').fill('15');
+  await page.getByLabel('Вес в начале периода, кг').fill('72');
+  await page.getByLabel('Вес в конце периода, кг').fill('70');
+  await page.getByLabel('Колебания веса, ±кг').fill('0.4');
+  await page.getByLabel('Температура: от, °C').fill('36.3');
+  await page.getByLabel('Температура: до, °C').fill('36.8');
+  await page.screenshot({ path: testInfo.outputPath('distribution-settings.png'), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Подготовить предпросмотр' }).click();
   await expect(page.getByLabel('Экспорт дневника')).toContainText(/\d+ дней/);
   // Only an expanded date mounts its editor, even for long periods.
   expect(await page.locator('input').count()).toBeLessThan(80);
-  await page.getByLabel('Обменов в день').fill('3');
+  await page.getByLabel('Сдвиг времени, ±мин').fill('10');
   await expect(page.getByRole('button', { name: 'Скачать PDF', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: /Пересобрать предпросмотр/ }).click();
+  const dateButtons = page.locator('button[aria-expanded]');
+  if (await dateButtons.first().getAttribute('aria-expanded') !== 'true') await dateButtons.first().click();
+  const exchanges = page.getByRole('group', { name: /^Обмен / });
+  await expect(exchanges).toHaveCount(4);
+  for (const [index, [min, max]] of ranges.entries()) {
+    const row = exchanges.nth(index);
+    const uf = Number(await row.getByLabel('УФ, мл', { exact: true }).inputValue());
+    expect(uf).toBeGreaterThanOrEqual(min);
+    expect(uf).toBeLessThanOrEqual(max);
+    expect(Number(await row.getByLabel('Слито, мл', { exact: true }).inputValue())).toBe(2000 + uf);
+  }
+  const firstMeasurement = page.getByRole('group', { name: /^Измерение / }).first();
+  const systolic = Number(await firstMeasurement.getByLabel('Верхнее АД', { exact: true }).inputValue());
+  const diastolic = Number(await firstMeasurement.getByLabel('Нижнее АД', { exact: true }).inputValue());
+  expect(systolic).toBeGreaterThanOrEqual(100);
+  expect(systolic).toBeLessThanOrEqual(145);
+  expect(diastolic).toBeGreaterThanOrEqual(60);
+  expect(diastolic).toBeLessThanOrEqual(90);
+  expect(Number(await firstMeasurement.getByLabel('Вес, кг', { exact: true }).inputValue())).toBe(72);
+  await dateButtons.first().click();
+  await dateButtons.last().click();
+  expect(Number(await page.getByRole('group', { name: /^Измерение / }).first().getByLabel('Вес, кг', { exact: true }).inputValue())).toBe(70);
+  await page.screenshot({ path: testInfo.outputPath('distribution-preview.png'), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Скачать PDF', exact: true }).click();
-  expect((await downloadPromise).suggestedFilename()).toMatch(/Дневник_.+\.pdf/);
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/Дневник_.+\.pdf/);
+  await download.saveAs(testInfo.outputPath('varied-month.pdf'));
 });
 
 test('closing a day archives all readings and exports each exchange once', async ({ page }) => {

@@ -1,6 +1,12 @@
 import { addDays, differenceInCalendarDays, endOfMonth, format, isValid, parseISO, startOfMonth } from 'date-fns';
 import type { DailyVitals, DayRecord, DialysisExchange } from './types';
 
+import { createDiaryDistribution, hasValue, interpolate, numberValue, sample, sampleUF, validateDistribution } from './diaryDistribution';
+import type { DiaryDistribution } from './diaryDistribution';
+
+export { createDiaryDistribution } from './diaryDistribution';
+export type { DiaryDistribution } from './diaryDistribution';
+
 export interface DiarySettings {
   startDate: string;
   endDate: string;
@@ -16,11 +22,13 @@ export interface DiarySettings {
   weight: string;
   temperatureCount: number;
   temperature: string;
+  distribution?: DiaryDistribution;
 }
 
 export interface DiaryCell {
   value: string;
   source: 'recorded' | 'average' | 'manual' | 'empty';
+  estimated?: boolean;
 }
 
 export interface DiaryExchange {
@@ -55,6 +63,7 @@ export function createDiarySettings(now = new Date()): DiarySettings {
   return {
     startDate: dateKey(startOfMonth(now)), endDate: dateKey(endOfMonth(now)), fillMissing: false,
     exchangeTimes: ['08:00', '12:00', '16:00', '20:00'], averageUF: '', fillVolume: '', solutionType: '',
+    distribution: createDiaryDistribution(),
     pressureCount: 2, systolic: '', diastolic: '', weightCount: 1, weight: '', temperatureCount: 1, temperature: '',
   };
 }
@@ -93,6 +102,17 @@ export function validateDiarySettings(settings: DiarySettings): string | null {
         return 'Введите давление двумя целыми числами. Верхнее должно быть выше нижнего.';
       }
     }
+    const error = validateDistribution(settings);
+    if (error) return error;
+    if (hasValue(settings.fillVolume)) {
+      for (const [index, time] of times.entries()) {
+        const range = settings.distribution?.enabled ? settings.distribution.ufRanges[index] : undefined;
+        const minimum = range && hasValue(range.min) ? range.min : settings.averageUF;
+        const drain = numberValue(settings.fillVolume) + numberValue(minimum);
+        const maximumDrain = numberValue(settings.fillVolume) + numberValue(range && hasValue(range.max) ? range.max : minimum);
+        if (drain < 0 || !Number.isFinite(maximumDrain)) return `Проверьте объём слива для обмена в ${time}.`;
+      }
+    }
   }
   return null;
 }
@@ -125,9 +145,29 @@ function exchangeRows(settings: DiarySettings, real: DialysisExchange[], date: s
       uf: cell(ex.uf), color: cell(), solutionType: cell(ex.solutionType) };
   });
   const average = (value: string) => cell(fill ? value : '', 'average');
+  const distribution = settings.distribution?.enabled ? settings.distribution : undefined;
   for (const slot of slots) {
-    rows.push({ id: date + '-exchange-' + slot.index, time: average(slot.time), fillVolume: average(settings.fillVolume.replace(',', '.')),
-      drainVolume: cell(), uf: average(settings.averageUF.replace(',', '.')), color: cell(), solutionType: average(settings.solutionType) });
+    let time = slot.time;
+    let uf = settings.averageUF.replace(',', '.');
+    if (fill && distribution) {
+      const range = distribution.ufRanges[slot.index];
+      if (range && hasValue(range.min)) {
+        const q = sample(distribution.seed, date, slot.index, 'uf');
+        uf = String(sampleUF(numberValue(range.min), numberValue(range.max), distribution.ufStep, q));
+      }
+      const jitter = distribution.timeJitterMinutes;
+      if (jitter) {
+        const low = Math.max(0, minutes(time) - jitter);
+        const high = Math.min(1439, minutes(time) + jitter);
+        const minute = low + Math.floor(sample(distribution.seed, date, slot.index, 'time') * (high - low + 1));
+        time = [Math.floor(minute / 60), minute % 60].map(value => String(value).padStart(2, '0')).join(':');
+      }
+    }
+    const fillVolume = settings.fillVolume.replace(',', '.');
+    const drainVolume = hasValue(fillVolume) && hasValue(uf)
+      ? String(Number((numberValue(fillVolume) + numberValue(uf)).toPrecision(15))) : '';
+    rows.push({ id: date + '-exchange-' + slot.index, time: average(time), fillVolume: average(fillVolume),
+      drainVolume: average(drainVolume), uf: average(uf), color: cell(), solutionType: average(settings.solutionType) });
   }
   return rows.sort((a, b) => (a.time.value || '24:00').localeCompare(b.time.value || '24:00'));
 }
@@ -142,14 +182,53 @@ function measurementRows(settings: DiarySettings, real: DailyVitals[], date: str
   const missingWeight = settings.weightCount - real.filter(v => v.weight).length;
   const missingTemperature = settings.temperatureCount - real.filter(v => v.temperature).length;
   const blankCount = Math.max(settings.pressureCount, settings.weightCount, settings.temperatureCount) - real.length;
-  const count = Math.max(0, blankCount, fill && settings.systolic ? missingPressure : 0,
-    fill && settings.weight ? missingWeight : 0, fill && settings.temperature ? missingTemperature : 0);
+  const distribution = fill && settings.distribution?.enabled ? settings.distribution : undefined;
+  const pressureRange = distribution && hasValue(distribution.systolicMin);
+  const temperatureRange = distribution && hasValue(distribution.temperatureMin);
+  const count = Math.max(0, blankCount, fill && (settings.systolic || pressureRange) ? missingPressure : 0,
+    fill && settings.weight ? missingWeight : 0, fill && (settings.temperature || temperatureRange) ? missingTemperature : 0);
   const average = (value: string, needed: boolean) => cell(fill && needed ? value.replace(',', '.') : '', 'average');
-  const template = Array.from({ length: count }, (_, i) => ({
-    id: date + '-measurement-' + i, time: cell(),
-    systolic: average(settings.systolic, i < missingPressure), diastolic: average(settings.diastolic, i < missingPressure),
-    weight: average(settings.weight, i < missingWeight), temperature: average(settings.temperature, i < missingTemperature),
-  }));
+  const template = Array.from({ length: count }, (_, i) => {
+    let { systolic, diastolic, weight, temperature } = settings;
+    if (distribution && pressureRange && i < missingPressure) {
+      const q = sample(distribution.seed, date, i, 'pressure');
+      const systolicMin = numberValue(distribution.systolicMin);
+      const diastolicMin = numberValue(distribution.diastolicMin);
+      systolic = String(systolicMin + Math.round((numberValue(distribution.systolicMax) - systolicMin) * q));
+      diastolic = String(diastolicMin + Math.round((numberValue(distribution.diastolicMax) - diastolicMin) * q));
+    }
+    if (distribution && temperatureRange && i < missingTemperature) {
+      const q = sample(distribution.seed, date, i, 'temperature');
+      const min = numberValue(distribution.temperatureMin);
+      const max = numberValue(distribution.temperatureMax);
+      const rounded = Math.round(interpolate(min, max, q) * 10) / 10;
+      temperature = String(Math.max(min, Math.min(max, rounded)));
+    }
+    if (distribution && hasValue(weight) && i < missingWeight) {
+      const span = differenceInCalendarDays(parseISO(settings.endDate), parseISO(settings.startDate));
+      const elapsed = differenceInCalendarDays(parseISO(date), parseISO(settings.startDate));
+      if (elapsed === span && hasValue(distribution.weightEnd)) {
+        weight = distribution.weightEnd;
+      } else if (elapsed > 0 && elapsed < span) {
+        const amplitude = numberValue(distribution.weightFluctuation);
+        if (hasValue(distribution.weightEnd) || amplitude > 0) {
+          const progress = elapsed / span;
+          const target = interpolate(numberValue(weight), hasValue(distribution.weightEnd) ? numberValue(distribution.weightEnd) : numberValue(weight), progress);
+          const envelope = amplitude * Math.sin(Math.PI * progress);
+          const deviation = (sample(distribution.seed, date, i, 'weight') * 2 - 1) * envelope;
+          const min = Math.max(20, Math.ceil((target - envelope) * 10) / 10);
+          const max = Math.min(250, Math.floor((target + envelope) * 10) / 10);
+          const rounded = Math.round((target + deviation) * 10) / 10;
+          weight = String(min <= max ? Math.max(min, Math.min(max, rounded)) : rounded);
+        }
+      }
+    }
+    return {
+      id: date + '-measurement-' + i, time: cell(),
+      systolic: average(systolic, i < missingPressure), diastolic: average(diastolic, i < missingPressure),
+      weight: average(weight, i < missingWeight), temperature: average(temperature, i < missingTemperature),
+    };
+  });
   return [...recorded, ...template];
 }
 

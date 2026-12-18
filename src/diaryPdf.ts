@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf';
-import { autoTable } from 'jspdf-autotable';
-import { diaryCellText, type DiaryCell, type DiaryDay } from './diary';
+import { __createTable, autoTable, type RowInput, type UserOptions } from 'jspdf-autotable';
+import type { DiaryCell, DiaryDay } from './diary';
 
 const displayDate = (date: string) => date.split('-').reverse().join('.');
 export interface DiaryPatientDetails {
@@ -31,23 +31,37 @@ export function validateDiaryDraft(days: DiaryDay[]): string | null {
   return null;
 }
 
-export function diaryTableRows(days: DiaryDay[]): string[][] {
+function isEstimated(cell: DiaryCell) {
+  return cell.source === 'average' || cell.estimated === true;
+}
+
+function pdfText(cell?: DiaryCell) {
+  return cell?.value ? cell.value + (isEstimated(cell) ? '*' : '') : '—';
+}
+
+export function diaryTableRows(days: DiaryDay[]): RowInput[] {
   return days.flatMap(day => {
-    const rows = Array.from({ length: Math.max(1, day.exchanges.length, day.measurements.length) }, (_, index) => {
-    const ex = day.exchanges[index];
-    const v = day.measurements[index];
-    const text = (value?: DiaryCell) => value ? diaryCellText(value) : '—';
-    return [displayDate(day.date), String(index + 1), text(ex?.time), text(ex?.solutionType),
-      text(ex?.fillVolume), text(ex?.drainVolume), text(ex?.color), text(ex?.uf), text(v?.time),
-      v && (v.systolic.value || v.diastolic.value) ? `${text(v.systolic)}/${text(v.diastolic)}` : '—', text(v?.weight), text(v?.temperature)];
+    const rows: RowInput[] = Array.from({ length: Math.max(1, day.exchanges.length, day.measurements.length) }, (_, index) => {
+      const ex = day.exchanges[index];
+      const v = day.measurements[index];
+      let pressure = '—';
+      if (v && (v.systolic.value || v.diastolic.value)) {
+        pressure = isEstimated(v.systolic) && isEstimated(v.diastolic)
+          ? v.systolic.value + '/' + v.diastolic.value + '*'
+          : pdfText(v.systolic) + '/' + pdfText(v.diastolic);
+      }
+      return [displayDate(day.date), String(index + 1), pdfText(ex?.time), pdfText(ex?.solutionType),
+        pdfText(ex?.fillVolume), pdfText(ex?.drainVolume), pdfText(ex?.color), pdfText(ex?.uf),
+        pdfText(v?.time), pressure, pdfText(v?.weight), pdfText(v?.temperature)];
     });
-    const sum = (source?: DiaryCell['source']) => {
-      const cells = day.exchanges.map(ex => ex.uf).filter(c => c.value !== '' && (!source || c.source === source));
-      return cells.length ? String(Number(cells.reduce((total, c) => total + Number(c.value), 0).toFixed(2))) : '—';
-    };
-    const sources = day.exchanges.filter(ex => ex.uf.value !== '').map(ex => ex.uf.source);
-    const total = sum() + (sources.includes('average') ? '*' : '') + (sources.includes('manual') ? '†' : '');
-    rows.push([displayDate(day.date), '', 'За сутки', 'Диурез, мл', day.diuresis ? diaryCellText(day.diuresis) : '—', '', 'Сумма УФ', total, '', 'Записи: ' + sum('recorded'), 'Средние*: ' + sum('average'), 'Правки†: ' + sum('manual')]);
+    const uf = day.exchanges.map(ex => ex.uf).filter(cell => cell.value !== '');
+    const total = uf.length ? String(Number(uf.reduce((sum, cell) => sum + Number(cell.value), 0).toFixed(2)))
+      + (uf.some(isEstimated) ? '*' : '') : '—';
+    rows.push([
+      { content: 'За сутки', colSpan: 3 },
+      { content: 'УФ, мл: ' + total, colSpan: 5 },
+      { content: 'Диурез, мл: ' + pdfText(day.diuresis), colSpan: 4 },
+    ]);
     return rows;
   });
 }
@@ -61,34 +75,75 @@ export function createDiaryPdf(days: DiaryDay[], patientName: string, fontBase64
   doc.addFont('DejaVuSans.ttf', 'DejaVuSans', 'normal');
   doc.setFont('DejaVuSans', 'normal');
   doc.setProperties({ title: 'Дневник перитонеального диализа', creator: 'NephroLog' });
-  const period = `${displayDate(days[0].date)} — ${displayDate(days[days.length - 1].date)}`;
-  autoTable(doc, {
+  const period = displayDate(days[0].date) + ' — ' + displayDate(days[days.length - 1].date);
+  const options: UserOptions = {
     head: [['Дата', '№', 'Обмен\nвремя', '№ / %\nраствора', 'Введено\nмл', 'Выведено\nмл', 'Цвет\nраствора', 'УФ\nмл', 'Замер\nвремя', 'Давление\nмм рт. ст.', 'Вес\nкг', 'Темп.\n°C']],
-    body: diaryTableRows(days),
-    startY: 58,
-    margin: { top: 58, right: 10, bottom: 20, left: 10 },
-    styles: { font: 'DejaVuSans', fontStyle: 'normal', fontSize: 8, cellPadding: 2, overflow: 'linebreak', textColor: [30, 41, 59], lineColor: [190, 200, 210], lineWidth: 0.1 },
+    margin: { left: 10, right: 10, bottom: 14, top: 10 },
+    styles: { font: 'DejaVuSans', fontStyle: 'normal', fontSize: 8, cellPadding: 1.5, overflow: 'linebreak', textColor: [30, 41, 59], lineColor: [190, 200, 210], lineWidth: 0.1 },
     headStyles: { fillColor: [235, 239, 242], textColor: [20, 30, 40], fontStyle: 'normal' },
-    alternateRowStyles: { fillColor: [245, 248, 250] },
-    columnStyles: { 0: { cellWidth: 25 }, 1: { cellWidth: 10 }, 2: { cellWidth: 21 }, 3: { cellWidth: 27 }, 4: { cellWidth: 22 }, 5: { cellWidth: 22 }, 6: { cellWidth: 28 }, 7: { cellWidth: 21 }, 8: { cellWidth: 21 }, 9: { cellWidth: 29 }, 10: { cellWidth: 26 }, 11: { cellWidth: 25 } },
-    didDrawPage: data => {
-      doc.setFont('DejaVuSans', 'normal');
-      doc.setFontSize(15);
-      doc.text('Протокол перитонеального диализа', 10, 12);
-      doc.setFontSize(9);
-      doc.text(`Период: ${period}`, 10, 19);
-      doc.setFontSize(8);
-      const line = (label: string, value: string | undefined, x: number, y: number) => doc.text(doc.splitTextToSize(`${label}: ${value?.trim() || '________________'}`, 132), x, y);
-      line('ФИО', patientName, 10, 26); line('Дата рождения / возраст', details.birthDate, 151, 26);
-      line('Адрес', details.address, 10, 33); line('Полис ОМС', details.policyNumber, 151, 33);
-      line('Диагноз', details.diagnosis, 10, 40); line('МКБ-10', details.icd10, 151, 40);
-      line('№ и дата протокола комиссии', details.commission, 10, 47);
-      doc.setFontSize(7);
-      doc.text('* — заполнено средним; † — изменено вручную; без знака — внесённая запись; «—» — нет данных.', 10, 54);
-      doc.text('Средние — не фактические измерения. УФ суммируется по заполненным строкам. Правки PDF не меняют исходный журнал.', 10, 197);
-      doc.text(`NephroLog · ${data.pageNumber}`, 287, 203, { align: 'right' });
-    },
-  });
+    bodyStyles: { fillColor: 255 },
+    alternateRowStyles: { fillColor: 255 },
+    columnStyles: Object.fromEntries([25, 10, 21, 27, 22, 22, 28, 21, 21, 29, 26, 25].map((cellWidth, i) => [i, { cellWidth }])),
+  };
+
+  function pageHeader(first: boolean) {
+    doc.setFontSize(first ? 15 : 11);
+    doc.text('Протокол перитонеального диализа', 10, 12);
+    doc.setFontSize(8);
+    doc.text('Период: ' + period, 10, 18);
+    let y = 24;
+    function fields(left: string, right = '') {
+      const l = doc.splitTextToSize(left, 134);
+      const r = doc.splitTextToSize(right, 134);
+      doc.text(l, 10, y);
+      doc.text(r, 151, y);
+      y += Math.max(l.length, r.length, 1) * 3.4 + 2;
+    }
+    const field = (label: string, value?: string) => label + ': ' + (value?.trim() || '________________');
+    if (first) {
+      fields(field('ФИО', patientName), field('Дата рождения / возраст', details.birthDate));
+      fields(field('Адрес', details.address), field('Полис ОМС', details.policyNumber));
+      fields(field('Диагноз', details.diagnosis), field('МКБ-10', details.icd10));
+      fields(field('№ и дата протокола комиссии', details.commission));
+    } else if (patientName.trim()) {
+      fields(field('ФИО', patientName));
+    }
+    doc.setFontSize(7);
+    doc.text('* — расчётное заполнение. «—» — нет данных.', 10, y);
+    doc.text('NephroLog · ' + doc.getNumberOfPages(), 287, 203, { align: 'right' });
+    return y + 3;
+  }
+
+  let startY = pageHeader(true);
+  let pageRows: RowInput[] = [];
+  let available = 0;
+  let headHeight = 0;
+  const bottom = doc.internal.pageSize.getHeight() - 15;
+  function nextPage() {
+    if (pageRows.length) autoTable(doc, { ...options, startY, body: pageRows });
+    doc.addPage();
+    startY = pageHeader(false);
+    pageRows = [];
+    available = bottom - startY - headHeight;
+  }
+
+  for (const day of days) {
+    const rows = diaryTableRows([day]);
+    // Use the renderer's wrapped cell heights, including the merged subtotal.
+    const measured = __createTable(doc, { ...options, startY, body: rows });
+    headHeight = measured.head.reduce((sum, row) => sum + row.height, 0);
+    if (!pageRows.length) available = bottom - startY - headHeight;
+    const heights = measured.body.map(row => row.height);
+    if (pageRows.length && heights.reduce((sum, h) => sum + h, 0) > available) nextPage();
+    rows.forEach((row, i) => {
+      // Keep the last reading and its subtotal together even for an oversized day.
+      const needed = heights[i] + (i === rows.length - 2 ? heights[i + 1] : 0);
+      if (needed > available && pageRows.length) nextPage();
+      pageRows.push(row);
+      available -= heights[i];
+    });
+  }
+  if (pageRows.length) autoTable(doc, { ...options, startY, body: pageRows });
   return doc;
 }
 

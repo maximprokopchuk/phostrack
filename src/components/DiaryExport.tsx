@@ -3,10 +3,11 @@ import { addMonths, format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { ArrowLeft, Download, FileText, Plus, Trash2 } from 'lucide-react';
 import type { DailyVitals, DayRecord, DialysisExchange } from '../types';
-import { buildDiary, createDiarySettings, validateDiarySettings, type DiaryCell, type DiaryDay, type DiaryExchange, type DiaryMeasurement, type DiarySettings } from '../diary';
+import { buildDiary, createDiarySettings, createDiaryDistribution, validateDiarySettings, type DiaryCell, type DiaryDay, type DiaryExchange, type DiarySettings } from '../diary';
 import { STORAGE_KEYS } from '../constants';
+import { DiaryDistributionSettings } from './DiaryDistributionSettings';
 
-const sourceLabels = { recorded: 'Запись', average: 'Среднее *', manual: 'Правка †', empty: 'Нет данных' };
+const sourceLabels = { recorded: 'Запись', average: 'Расчётное *', manual: 'Изменено вручную', empty: 'Нет данных' };
 const empty = (): DiaryCell => ({ value: '', source: 'empty' });
 const readArray = <T,>(key: string): T[] => {
   try {
@@ -21,7 +22,7 @@ function CellInput({ cell, label, type = 'number', onChange }: { cell: DiaryCell
     <span className="block mb-1">{label}</span>
     <input aria-label={label} type={type} step={type === 'number' ? 'any' : undefined} maxLength={type === 'text' ? 40 : undefined}
       value={cell.value} onChange={event => onChange(event.target.value)} className="w-full min-w-0 rounded-lg px-2 py-2 text-sm border border-slate-700" />
-    <span className={`block mt-1 text-[10px] ${cell.source === 'average' ? 'text-amber-300' : cell.source === 'manual' ? 'text-sky-300' : 'text-slate-500'}`}>{sourceLabels[cell.source]}</span>
+    <span className={`block mt-1 text-[10px] ${cell.source === 'average' || cell.estimated ? 'text-amber-300' : cell.source === 'manual' ? 'text-sky-300' : 'text-slate-500'}`}>{cell.source === 'manual' && cell.estimated ? 'Расчётное · изменено вручную' : sourceLabels[cell.source]}</span>
   </label>;
 }
 
@@ -52,16 +53,18 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
     setSaved(false);
     setDraft(prev => prev?.map((day, i) => i !== dayIndex ? day : { ...day, [group]: day[group].map((row, j) => {
       if (j !== rowIndex) return row;
-      const next = { ...row, [field]: { value, source: value ? 'manual' : 'empty' } };
+      const previous = (row as unknown as Record<string, DiaryCell>)[field];
+      const estimated = previous?.source === 'average' || previous?.estimated;
+      const next = { ...row, [field]: { value, source: value ? 'manual' : 'empty', ...(estimated && value ? { estimated: true } : {}) } };
       if (group === 'exchanges' && (field === 'fillVolume' || field === 'drainVolume')) {
         const ex = next as DiaryExchange;
         if (ex.fillVolume.value !== '' && ex.drainVolume.value !== '') {
-          ex.uf = { value: String(Number((Number(ex.drainVolume.value) - Number(ex.fillVolume.value)).toFixed(2))), source: 'manual' };
+          ex.uf = { value: String(Number((Number(ex.drainVolume.value) - Number(ex.fillVolume.value)).toFixed(2))), source: 'manual', estimated: ex.fillVolume.source === 'average' || ex.fillVolume.estimated || ex.drainVolume.source === 'average' || ex.drainVolume.estimated };
         } else if (ex.uf.source === 'manual') ex.uf = empty();
       }
       if (group === 'exchanges' && field === 'uf') {
         const ex = next as DiaryExchange;
-        if (ex.fillVolume.value !== '' && value !== '') ex.drainVolume = { value: String(Number(ex.fillVolume.value) + Number(value)), source: 'manual' };
+        if (ex.fillVolume.value !== '' && value !== '') ex.drainVolume = { value: String(Number((Number(ex.fillVolume.value) + Number(value)).toFixed(2))), source: 'manual', estimated: estimated || ex.fillVolume.source === 'average' || ex.fillVolume.estimated };
       }
       return next;
     }) }) ?? null);
@@ -114,19 +117,24 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
     </div>
     <div className="glass-card rounded-2xl p-4 space-y-4">
       <h3 className="font-bold">2. Заполнение пропусков</h3>
-      <label className="flex gap-3 items-center min-h-11 cursor-pointer"><input type="checkbox" checked={settings.fillMissing} onChange={e => update('fillMissing', e.target.checked)} className="w-5 h-5 accent-emerald-500" /><span>Заполнить заданными средними</span></label>
-      <p className="text-sm text-slate-400">Реальные записи сохраняются. Средние отмечаются звёздочкой (*), ручные правки — знаком †. Будущие дни остаются пустыми.</p>
+      <label className="flex gap-3 items-center min-h-11 cursor-pointer"><input type="checkbox" checked={settings.fillMissing} onChange={e => update('fillMissing', e.target.checked)} className="w-5 h-5 accent-emerald-500" /><span>Заполнять пропуски по настройкам</span></label>
+      <p className="text-sm text-slate-400">Внесённые записи сохраняются. Расчётное заполнение отмечается звёздочкой (*). Будущие дни остаются пустыми.</p>
       <label className="block text-sm">Обменов в день<input type="number" min="1" max="12" value={settings.exchangeTimes.length} onChange={e => {
         const n = Math.min(12, Math.max(1, Number(e.target.value) || 1));
-        update('exchangeTimes', Array.from({ length: n }, (_, i) => settings.exchangeTimes[i] ?? `${String(Math.floor(i * 24 / n)).padStart(2, '0')}:00`));
+        setSettings(prev => ({ ...prev,
+          exchangeTimes: Array.from({ length: n }, (_, i) => prev.exchangeTimes[i] ?? `${String(Math.floor(i * 24 / n)).padStart(2, '0')}:00`),
+          distribution: { ...(prev.distribution ?? createDiaryDistribution(n)), ufRanges: Array.from({ length: n }, (_, i) => prev.distribution?.ufRanges[i] ?? { min: '', max: '' }) },
+        }));
       }} className="block mt-1 w-full rounded-xl px-3 py-2" /></label>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">{count('pressureCount', 'Измерений давления в день')}{count('weightCount', 'Взвешиваний в день')}{count('temperatureCount', 'Измерений температуры в день')}</div>
       {settings.fillMissing && <div className="space-y-4">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">{settings.exchangeTimes.map((time, i) => <label key={i} className="text-xs text-slate-400">Время обмена {i + 1}<input type="time" value={time} onChange={e => update('exchangeTimes', settings.exchangeTimes.map((value, j) => j === i ? e.target.value : value))} className="mt-1 w-full px-2 py-3 rounded-xl" /></label>)}</div>
-        <div className="grid grid-cols-2 gap-3">{field('averageUF', 'Средняя УФ за обмен, мл')}{field('fillVolume', 'Объём заливки, мл')}</div>
+        <div className="grid grid-cols-2 gap-3">{field('averageUF', 'УФ за обмен по умолчанию, мл')}{field('fillVolume', 'Объём заливки, мл')}</div>
+        <p className="text-xs text-slate-400">УФ указывается за один обмен. Итог за сутки рассчитывается автоматически.</p>
         <label className="block text-sm">Раствор<input type="text" maxLength={40} value={settings.solutionType} onChange={e => update('solutionType', e.target.value)} placeholder="Не заполнять" className="block mt-1 w-full px-3 py-2 rounded-xl" /></label>
         <div className="border-t border-slate-800 pt-4 grid grid-cols-2 gap-3">{field('systolic', 'Верхнее АД, мм рт. ст.')}{field('diastolic', 'Нижнее АД, мм рт. ст.')}</div>
-        <div className="grid grid-cols-2 gap-3">{field('weight', 'Средний вес, кг')}{field('temperature', 'Температура тела, °C')}</div>
+        <div className="grid grid-cols-2 gap-3">{field('weight', settings.distribution?.enabled ? 'Вес в начале периода, кг' : 'Вес по умолчанию, кг')}{field('temperature', 'Температура тела, °C')}</div>
+        <DiaryDistributionSettings settings={settings} onChange={value => update('distribution', value)} />
       </div>}
       {settingsError && <p role="alert" className="text-amber-300 text-sm">{settingsError}</p>}
       <button onClick={prepare} disabled={!!settingsError || busy} className="w-full min-h-12 rounded-xl bg-emerald-600 font-bold disabled:opacity-40">{draft ? 'Пересобрать предпросмотр (сбросит правки)' : 'Подготовить предпросмотр'}</button>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDiary, createDiarySettings, diaryCellText, validateDiarySettings } from './diary';
+import { buildDiary, createDiaryDistribution, createDiarySettings, diaryCellText, validateDiarySettings } from './diary';
 import type { DayRecord, DialysisExchange } from './types';
 
 const now = new Date(2024, 1, 28, 12);
@@ -139,4 +139,115 @@ it('does not mutate source history or active data when generating and editing th
   day.exchanges[0].uf.value = '999';
   day.measurements[0].systolic.value = '111';
   expect(input).toEqual(before);
+});
+
+describe('generated distributions', () => {
+  const endOfMonth = new Date(2024, 1, 29, 12);
+  const variable = {
+    ...createDiarySettings(endOfMonth), fillMissing: true, exchangeTimes: ['00:00', '12:00', '23:59'],
+    averageUF: '50', fillVolume: '2000', weight: '80',
+    distribution: {
+      ...createDiaryDistribution(3), enabled: true, timeJitterMinutes: 20,
+      ufRanges: [{ min: '-120', max: '-20' }, { min: '150', max: '450' }, { min: '', max: '' }],
+      systolicMin: '110', systolicMax: '140', diastolicMin: '70', diastolicMax: '100',
+      weightEnd: '77,25', weightFluctuation: '0,5', temperatureMin: '36,2', temperatureMax: '37,1',
+    },
+  };
+  const makeDiary = (input = variable) => buildDiary(input, [], [], [], endOfMonth);
+  const ranges = [[-120, -20], [150, 450], [50, 50]];
+
+  it('varies estimates over a full month within each slot range and derives drain from fill and UF', () => {
+    const days = makeDiary();
+    expect(days).toHaveLength(29);
+    for (const [slot, [min, max]] of ranges.entries()) {
+      const rows = days.map(day => day.exchanges.find(row => row.id.endsWith('-' + slot))!);
+      const uf = rows.map(row => Number(row.uf.value));
+      for (const [i, row] of rows.entries()) {
+        expect(uf[i]).toBeGreaterThanOrEqual(min);
+        expect(uf[i]).toBeLessThanOrEqual(max);
+        expect(uf[i] % 10 || 0).toBe(0);
+        expect(Number(row.drainVolume.value)).toBe(2000 + uf[i]);
+        expect(row.drainVolume.source).toBe('average');
+      }
+      expect(new Set(uf).size).toBeGreaterThan(slot === 2 ? 0 : 1);
+    }
+    for (const day of days) {
+      expect(day.exchanges[0].time.value).toMatch(/^00:(0\d|1\d|20)$/);
+      expect(day.exchanges[2].time.value).toMatch(/^23:(39|[45]\d)$/);
+      for (const reading of day.measurements) {
+        expect(Number(reading.systolic.value) - Number(reading.diastolic.value)).toBe(40);
+      }
+      const temperature = Number(day.measurements[0].temperature.value);
+      expect(temperature).toBeGreaterThanOrEqual(36.2);
+      expect(temperature).toBeLessThanOrEqual(37.1);
+    }
+  });
+
+  it('repeats a seed, rerolls estimates, and keeps other fields stable if records use generated slots', () => {
+    const expected = makeDiary();
+    expect(makeDiary()).toEqual(expected);
+    expect(makeDiary({ ...variable, distribution: { ...variable.distribution, seed: 9 } })).not.toEqual(expected);
+    const recorded = { ...exchange, timestamp: +endOfMonth };
+    const withRecord = buildDiary(variable, [], [recorded], [], endOfMonth);
+    const last = withRecord.at(-1)!;
+    expect(last.exchanges.find(row => row.id === exchange.id)?.uf).toEqual({ value: '-50', source: 'recorded' });
+    expect(last.exchanges.filter(row => row.id !== exchange.id)).toEqual(expected.at(-1)!.exchanges.filter(row => !row.id.endsWith('-1')));
+    expect(last.measurements).toEqual(expected.at(-1)!.measurements);
+  });
+
+  it.each(['77,25', '82,75'])('preserves weight endpoints and bounds variation around the trend to %s', weightEnd => {
+    const days = makeDiary({ ...variable, distribution: { ...variable.distribution, weightEnd } });
+    const weights = days.map(day => Number(day.measurements[0].weight.value));
+    const end = Number(weightEnd.replace(',', '.'));
+    expect(weights[0]).toBe(80);
+    expect(weights.at(-1)).toBe(end);
+    for (const [i, weight] of weights.entries()) {
+      const target = 80 + (end - 80) * i / 28;
+      expect(Math.abs(weight - target)).toBeLessThanOrEqual(0.55);
+    }
+    const withoutNoise = makeDiary({ ...variable, distribution: { ...variable.distribution, weightEnd, weightFluctuation: '' } });
+    expect(days.map(day => day.measurements[0].weight)).not.toEqual(withoutNoise.map(day => day.measurements[0].weight));
+  });
+
+  it('rounds intermediate weights to tenths even when a tiny fluctuation contains no tenth', () => {
+    const input = {
+      ...variable, startDate: '2024-02-26', weight: '88.9',
+      distribution: { ...variable.distribution, weightEnd: '89.0', weightFluctuation: '0.01' },
+    };
+    const weights = makeDiary(input).map(day => day.measurements[0].weight.value);
+    expect(weights).toEqual(['88.9', '88.9', '89', '89.0']);
+  });
+
+  it('rejects a variable UF range without a step-aligned value and allows a fixed value', () => {
+    const distribution = { ...variable.distribution, ufRanges: [{ min: '125', max: '127' }] };
+    expect(validateDiarySettings({ ...variable, distribution })).toMatch(/нет значения с выбранным округлением/);
+    const fixed = { ...distribution, ufRanges: [{ min: '125', max: '125' }] };
+    const days = makeDiary({ ...variable, distribution: fixed });
+    expect(days.every(day => day.exchanges.find(row => row.id.endsWith('-0'))?.uf.value === '125')).toBe(true);
+  });
+
+  it('preserves recorded measurements and leaves generated cells blank on future days', () => {
+    const recorded = { ...vital, timestamp: +now, weight: 79.4, temperature: 36.1 };
+    const [day, future] = buildDiary({ ...variable, startDate: '2024-02-28' }, [], [], [recorded], now);
+    expect(day.measurements[0]).toMatchObject({
+      time: { value: '12:00', source: 'recorded' }, weight: { value: '79.4', source: 'recorded' },
+      systolic: { value: '120', source: 'recorded' }, temperature: { value: '36.1', source: 'recorded' },
+    });
+    for (const row of [...future.exchanges, ...future.measurements]) {
+      for (const [key, value] of Object.entries(row)) if (key !== 'id') expect(value).toEqual({ value: '', source: 'empty' });
+    }
+  });
+
+  it.each([
+    { seed: -1 }, { seed: 1.5 }, { ufStep: 0 }, { timeJitterMinutes: 721 },
+    { ufRanges: [{ min: '-30', max: '' }] }, { ufRanges: [{ min: '20', max: '0' }] },
+    { ufRanges: [{ min: '-2100', max: '0' }] },
+    { systolicMin: '60' }, { diastolicMax: '' }, { temperatureMin: '38' },
+    { temperatureMax: '43' }, { weightEnd: '19.9' }, { weightFluctuation: '-1' },
+  ])('rejects invalid active distributions %j and ignores hidden options', override => {
+    const distribution = { ...variable.distribution, ...override };
+    expect(validateDiarySettings({ ...variable, distribution })).toBeTruthy();
+    expect(validateDiarySettings({ ...variable, distribution: { ...distribution, enabled: false } })).toBeNull();
+    expect(validateDiarySettings({ ...variable, distribution, fillMissing: false })).toBeNull();
+  });
 });
