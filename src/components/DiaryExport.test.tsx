@@ -19,6 +19,36 @@ describe('DiaryExport', () => {
     expect(screen.getByLabelText('Конец периода')).toHaveValue(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
   });
 
+  it('names the invalid field, marks it, and offers focus to correct it', () => {
+    render(<DiaryExport history={[]} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText('Заполнять пропуски по настройкам'));
+    const temperature = screen.getByLabelText('Температура тела, °C');
+    fireEvent.change(temperature, { target: { value: '34' } });
+    expect(temperature).toHaveAttribute('aria-invalid', 'true');
+    expect(temperature).toHaveAccessibleDescription('Температура тела: 34 °C. Допустимо в форме: 35–42 °C.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Температура тела: 34 °C');
+    expect(screen.getByRole('button', { name: 'Подготовить предпросмотр' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Показать поле' }));
+    expect(temperature).toHaveFocus();
+    fireEvent.change(temperature, { target: { value: '36.6' } });
+    expect(temperature).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Подготовить предпросмотр' })).toBeEnabled();
+  });
+
+  it('does not block the preview for a default replaced by a range', () => {
+    render(<DiaryExport history={[]} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByLabelText('Заполнять пропуски по настройкам'));
+    const temperature = screen.getByLabelText('Температура тела, °C');
+    fireEvent.change(temperature, { target: { value: '34' } });
+    fireEvent.click(screen.getByLabelText('Варьировать заполнение в заданных пределах'));
+    fireEvent.change(screen.getByLabelText('Температура: от, °C'), { target: { value: '36.3' } });
+    fireEvent.change(screen.getByLabelText('Температура: до, °C'), { target: { value: '36.8' } });
+    expect(temperature).toBeDisabled();
+    expect(temperature).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.getByRole('button', { name: 'Подготовить предпросмотр' })).toBeEnabled();
+  });
+
   it('does not replace unreadable history with averages', () => {
     localStorage.setItem('phostrack_day_history', '{broken');
     render(<DiaryExport history={[]} onClose={vi.fn()} />);

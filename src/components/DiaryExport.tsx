@@ -3,7 +3,7 @@ import { addMonths, format } from 'date-fns';
 import { ru } from 'date-fns/locale';
 import { ArrowLeft, Download, FileText, Plus, Trash2 } from 'lucide-react';
 import type { DailyVitals, DayRecord, DialysisExchange } from '../types';
-import { buildDiary, createDiarySettings, createDiaryDistribution, validateDiarySettings, type DiaryCell, type DiaryDay, type DiaryExchange, type DiarySettings } from '../diary';
+import { buildDiary, createDiarySettings, createDiaryDistribution, getActiveDiaryDefaults, getDiaryDefaultFieldErrors, validateDiarySettings, type DiaryCell, type DiaryDay, type DiaryExchange, type DiarySettings, type DiaryDefaultField } from '../diary';
 import { STORAGE_KEYS } from '../constants';
 import { DiaryDistributionSettings } from './DiaryDistributionSettings';
 
@@ -37,6 +37,9 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
   const [patientDetails, setPatientDetails] = useState({ address: '', birthDate: '', policyNumber: '', diagnosis: '', icd10: '', commission: '' });
   const [expandedDates, setExpandedDates] = useState<Set<string>>(new Set());
   const settingsError = validateDiarySettings(settings);
+  const fieldErrors = getDiaryDefaultFieldErrors(settings);
+  const activeDefaults = getActiveDiaryDefaults(settings);
+  const firstInvalidField = (Object.keys(fieldErrors) as DiaryDefaultField[]).find(key => fieldErrors[key] === settingsError);
   const stale = draft !== null && draftSettings !== JSON.stringify(settings);
   const update = <K extends keyof DiarySettings>(key: K, value: DiarySettings[K]) => { setSettings(prev => ({ ...prev, [key]: value })); setSaved(false); };
 
@@ -88,8 +91,12 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
     } catch (e) { setError(e instanceof Error ? e.message : 'Не удалось создать PDF. Попробуйте ещё раз.'); }
     finally { setBusy(false); }
   };
-  const field = (key: 'averageUF' | 'fillVolume' | 'systolic' | 'diastolic' | 'weight' | 'temperature', label: string) => <label className="block text-sm text-slate-300">
-    {label}<input type="number" step="any" value={settings[key]} onChange={e => update(key, e.target.value)} placeholder="Не заполнять" className="mt-1 w-full rounded-xl px-3 py-2" />
+  const field = (key: DiaryDefaultField, label: string) => <label className="block text-sm text-slate-300">
+    {label}<input id={`diary-default-${key}`} aria-label={label} aria-invalid={!!fieldErrors[key]} aria-describedby={fieldErrors[key] || !activeDefaults[key] ? `diary-default-${key}-hint` : undefined}
+      type="number" step="any" value={settings[key]} disabled={!activeDefaults[key]} onChange={e => update(key, e.target.value)} placeholder="Не заполнять"
+      className={`mt-1 w-full rounded-xl px-3 py-2 disabled:opacity-40 ${fieldErrors[key] ? 'ring-2 ring-amber-400' : ''}`} />
+    {fieldErrors[key] && <span id={`diary-default-${key}-hint`} className="block mt-1 text-xs text-amber-300">{fieldErrors[key]}</span>}
+    {!activeDefaults[key] && <span id={`diary-default-${key}-hint`} className="block mt-1 text-xs text-slate-400">Используется диапазон ниже.</span>}
   </label>;
   const count = (key: 'pressureCount' | 'weightCount' | 'temperatureCount', label: string) => <label className="block text-sm text-slate-300">
     {label}<input type="number" min="1" max="8" value={settings[key]} onChange={e => update(key, Number(e.target.value))} className="mt-1 w-full rounded-xl px-3 py-2" />
@@ -137,7 +144,9 @@ export function DiaryExport({ history, onClose }: { history: DayRecord[]; onClos
         <div className="grid grid-cols-2 gap-3">{field('weight', settings.distribution?.enabled ? 'Вес в начале периода, кг' : 'Вес по умолчанию, кг')}{field('temperature', 'Температура тела, °C')}</div>
         <DiaryDistributionSettings settings={settings} onChange={value => update('distribution', value)} />
       </div>}
-      {settingsError && <p role="alert" className="text-amber-300 text-sm">{settingsError}</p>}
+      {settingsError && <div role="alert" className="text-amber-300 text-sm"><p>{settingsError}</p>
+        {firstInvalidField && <button type="button" className="min-h-11 underline underline-offset-4" onClick={() => document.getElementById(`diary-default-${firstInvalidField}`)?.focus()}>Показать поле</button>}
+      </div>}
       <button onClick={prepare} disabled={!!settingsError || busy} className="w-full min-h-12 rounded-xl bg-emerald-600 font-bold disabled:opacity-40">{draft ? 'Пересобрать предпросмотр (сбросит правки)' : 'Подготовить предпросмотр'}</button>
     </div>
     {draft && <div className="space-y-3">

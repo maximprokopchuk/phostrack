@@ -296,3 +296,34 @@ describe('full-period filling and pressure rounding', () => {
     expect(validateDiarySettings({ ...monthSettings, distribution: { ...distribution, systolicMin: '111', systolicMax: '139', diastolicMin: '110', diastolicMax: '138' } })).toMatch(/округления/);
   });
 });
+
+describe('specific default field validation', () => {
+  it.each([
+    ['weight', '19.9', 'Вес по умолчанию', '20–250 кг'],
+    ['temperature', '34', 'Температура тела', '35–42 °C'],
+    ['systolic', '251', 'Верхнее АД', '60–250 мм рт. ст.'],
+    ['diastolic', '39', 'Нижнее АД', '40–150 мм рт. ст.'],
+  ])('identifies %s, its entered value and the allowed bounds', (field, value, label, bounds) => {
+    const error = validateDiarySettings({ ...settings, systolic: '120', diastolic: '80', [field]: value });
+    expect(error).toContain(label);
+    expect(error).toContain(value);
+    expect(error).toContain(bounds);
+  });
+
+  it('ignores overridden defaults while using the selected ranges', () => {
+    const input = {
+      ...settings, averageUF: 'invalid', systolic: '999', diastolic: '10', temperature: '34',
+      distribution: { ...createDiaryDistribution(1), enabled: true, ufRanges: [{ min: '100', max: '200' }],
+        systolicMin: '110', systolicMax: '140', diastolicMin: '70', diastolicMax: '90', temperatureMin: '36.4', temperatureMax: '36.8' },
+    };
+    expect(validateDiarySettings(input)).toBeNull();
+    const day = buildDiary(input, [], [], [], now)[0];
+    const reading = day.measurements[0];
+    expect(Number(reading.systolic.value)).toBeGreaterThanOrEqual(110);
+    expect(Number(reading.systolic.value)).toBeLessThanOrEqual(140);
+    expect(Number(reading.diastolic.value)).toBeGreaterThanOrEqual(70);
+    expect(Number(reading.temperature.value)).toBeGreaterThanOrEqual(36.4);
+    expect(Number(day.exchanges[0].uf.value)).toBeGreaterThanOrEqual(100);
+    expect(validateDiarySettings({ ...input, distribution: { ...input.distribution, enabled: false } })).toBeTruthy();
+  });
+});

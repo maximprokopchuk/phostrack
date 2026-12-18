@@ -69,6 +69,47 @@ export function createDiarySettings(now = new Date()): DiarySettings {
   };
 }
 
+export type DiaryDefaultField = 'averageUF' | 'fillVolume' | 'systolic' | 'diastolic' | 'temperature' | 'weight';
+
+export function getActiveDiaryDefaults(settings: DiarySettings): Record<DiaryDefaultField, boolean> {
+  const d = settings.distribution?.enabled ? settings.distribution : undefined;
+  const pressureRange = d && [d.systolicMin, d.systolicMax, d.diastolicMin, d.diastolicMax].every(hasValue);
+  const temperatureRange = d && hasValue(d.temperatureMin) && hasValue(d.temperatureMax);
+  return {
+    averageUF: !d || settings.exchangeTimes.some((_, i) => !d.ufRanges[i] || !hasValue(d.ufRanges[i].min) || !hasValue(d.ufRanges[i].max)),
+    fillVolume: true, weight: true, systolic: !pressureRange, diastolic: !pressureRange, temperature: !temperatureRange,
+  };
+}
+
+export function getDiaryDefaultFieldErrors(settings: DiarySettings): Partial<Record<DiaryDefaultField, string>> {
+  if (!settings.fillMissing) return {};
+  const active = getActiveDiaryDefaults(settings);
+  const errors: Partial<Record<DiaryDefaultField, string>> = {};
+  const fields: { key: DiaryDefaultField; label: string; unit: string; min?: number; max?: number }[] = [
+    { key: 'averageUF', label: 'УФ за обмен', unit: 'мл' },
+    { key: 'fillVolume', label: 'Объём заливки', unit: 'мл', min: 0 },
+    { key: 'systolic', label: 'Верхнее АД', unit: 'мм рт. ст.', min: 60, max: 250 },
+    { key: 'diastolic', label: 'Нижнее АД', unit: 'мм рт. ст.', min: 40, max: 150 },
+    { key: 'temperature', label: 'Температура тела', unit: '°C', min: 35, max: 42 },
+    { key: 'weight', label: settings.distribution?.enabled ? 'Вес в начале периода' : 'Вес по умолчанию', unit: 'кг', min: 20, max: 250 },
+  ];
+  for (const { key, label, unit, min, max } of fields) {
+    const raw = settings[key].trim();
+    if (!active[key] || !raw) continue;
+    const value = numberValue(raw);
+    if (!/^-?\d+(?:[.,]\d+)?$/.test(raw) || !Number.isFinite(value)) {
+      errors[key] = `${label}: «${raw}». Укажите число в ${unit}.`;
+    } else if (max !== undefined && (value < min! || value > max)) {
+      errors[key] = `${label}: ${raw} ${unit}. Допустимо в форме: ${min}–${max} ${unit}.`;
+    } else if (key === 'fillVolume' && value <= 0) {
+      errors[key] = `${label}: ${raw} ${unit}. Укажите объём больше 0 мл или оставьте поле пустым.`;
+    } else if ((key === 'systolic' || key === 'diastolic') && !Number.isInteger(value)) {
+      errors[key] = `${label}: ${raw} ${unit}. Укажите целое число.`;
+    }
+  }
+  return errors;
+}
+
 export function validateDiarySettings(settings: DiarySettings): string | null {
   for (const date of [settings.startDate, settings.endDate]) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isValid(parseISO(date))) return 'Укажите корректные даты.';
@@ -84,21 +125,11 @@ export function validateDiarySettings(settings: DiarySettings): string | null {
   if (counts.some(count => !Number.isInteger(count) || count < 1 || count > 8)) return 'Укажите от 1 до 8 измерений.';
   if (settings.fillMissing) {
     if (new Set(times).size !== times.length) return 'Время обменов должно различаться.';
-    for (const key of ['averageUF', 'fillVolume', 'systolic', 'diastolic', 'temperature', 'weight'] as const) {
-      const value = settings[key].trim();
-      if (value && (!/^-?\d+(?:[.,]\d+)?$/.test(value) || !Number.isFinite(Number(value.replace(',', '.'))) ||
-        (key !== 'averageUF' && Number(value.replace(',', '.')) <= 0))) return 'Проверьте числовые значения для заполнения.';
-    }
-    for (const [key, min, max] of [
-      ['systolic', 60, 250], ['diastolic', 40, 150], ['temperature', 35, 42], ['weight', 20, 250],
-    ] as const) {
-      const raw = settings[key].trim();
-      const value = Number(raw.replace(',', '.'));
-      if (raw && (value < min || value > max)) return 'Средние показатели вне диапазона, допустимого в трекере.';
-    }
+    const fieldError = Object.values(getDiaryDefaultFieldErrors(settings))[0];
+    if (fieldError) return fieldError;
     const upper = settings.systolic.trim();
     const lower = settings.diastolic.trim();
-    if (upper || lower) {
+    if (getActiveDiaryDefaults(settings).systolic && (upper || lower)) {
       if (!/^\d+$/.test(upper) || !/^\d+$/.test(lower) || Number(upper) <= Number(lower)) {
         return 'Введите давление двумя целыми числами. Верхнее должно быть выше нижнего.';
       }

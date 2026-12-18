@@ -153,3 +153,28 @@ test('closing a day archives all readings and exports each exchange once', async
   await expect(recorded).toHaveCount(1);
   await expect(recorded.getByLabel('УФ, мл', { exact: true })).toHaveValue('0');
 });
+
+test('explains an invalid default and unblocks it when a valid range replaces it', async ({ page }, testInfo) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'История', exact: true }).click();
+  await page.getByRole('button', { name: /Скачать дневник в PDF/ }).click();
+  await page.getByLabel('Заполнять пропуски по настройкам').check();
+  const temperature = page.getByLabel('Температура тела, °C', { exact: true });
+  await temperature.fill('34');
+  await expect(page.getByRole('alert')).toContainText('Температура тела: 34 °C. Допустимо в форме: 35–42 °C.');
+  await expect(temperature).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('button', { name: 'Подготовить предпросмотр' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Показать поле' }).click();
+  await expect(temperature).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('specific-field-error.png'), fullPage: true });
+  await page.getByLabel('Варьировать заполнение в заданных пределах').check();
+  await page.getByLabel('Температура: от, °C').fill('36.3');
+  await page.getByLabel('Температура: до, °C').fill('36.8');
+  await expect(temperature).toBeDisabled();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Подготовить предпросмотр' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Подготовить предпросмотр' }).click();
+  const generated = page.getByRole('group', { name: /^Измерение / }).first().getByLabel('Температура, °C', { exact: true });
+  expect(Number(await generated.inputValue())).toBeGreaterThanOrEqual(36.3);
+  expect(Number(await generated.inputValue())).toBeLessThanOrEqual(36.8);
+});
