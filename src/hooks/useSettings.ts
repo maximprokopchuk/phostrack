@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { PrimaryMetric, MetricLimits } from '../types';
+import { PrimaryMetric, MetricLimits, ModelProvider } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { METRICS } from '../metrics';
 
@@ -35,6 +35,10 @@ export function useSettings() {
     return METRICS.find(metric => metric.key === saved)?.key ?? 'calories';
   });
 
+  const [modelProvider, setModelProviderState] = useState<ModelProvider>(() =>
+    localStorage.getItem(STORAGE_KEYS.MODEL_PROVIDER) === 'gemini' ? 'gemini' : 'llama'
+  );
+
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.METRIC_LIMITS, JSON.stringify(metricLimits));
   }, [metricLimits]);
@@ -44,5 +48,10 @@ export function useSettings() {
     localStorage.setItem(STORAGE_KEYS.PRIMARY_METRIC, m);
   };
 
-  return { metricLimits, setMetricLimits, primaryMetric, setPrimaryMetric };
+  const setModelProvider = (p: ModelProvider) => {
+    setModelProviderState(p);
+    localStorage.setItem(STORAGE_KEYS.MODEL_PROVIDER, p);
+  };
+
+  return { metricLimits, setMetricLimits, primaryMetric, setPrimaryMetric, modelProvider, setModelProvider };
 }

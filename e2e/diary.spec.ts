@@ -5,6 +5,10 @@ test('records measurements, preserves facts in the editable diary, and downloads
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
+  await page.getByRole('button', { name: 'Настройки', exact: true }).click();
+  await page.getByRole('button', { name: /Gemini Flash/ }).click();
+  await page.getByRole('button', { name: 'Готово', exact: true }).click();
+  expect(await page.evaluate(() => localStorage.getItem('phostrack_model_provider'))).toBe('gemini');
   await page.getByRole('button', { name: 'Диализ', exact: true }).click();
   await page.getByLabel('Вес, кг', { exact: true }).fill('72.3');
   await page.getByRole('button', { name: 'Сохранить измерение' }).click();

@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { Search, Sparkles, Camera, Loader2, Plus, X } from 'lucide-react';
-import { estimatePhosphate, estimatePhosphateFromImage } from '../services/nutritionService';
-import { PhosphateEstimate, PrimaryMetric } from '../types';
+import { estimatePhosphate, estimatePhosphateFromImage, supportsVision } from '../services/nutritionService';
+import { PhosphateEstimate, PrimaryMetric, ModelProvider } from '../types';
 import { metricByKey } from '../metrics';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../utils';
@@ -9,9 +9,10 @@ import { cn } from '../utils';
 interface FoodLoggerProps {
   onAdd: (estimate: PhosphateEstimate) => boolean | void;
   primaryMetric: PrimaryMetric;
+  modelProvider?: ModelProvider;
 }
 
-export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) => {
+export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric, modelProvider = 'llama' }) => {
   const [input, setInput] = useState('');
   const [isEstimating, setIsEstimating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +27,7 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) 
     setError(null);
     setEstimate(null);
     try {
-      const result = await estimatePhosphate(input.trim());
+      const result = await estimatePhosphate(input.trim(), modelProvider);
       setEstimate(result);
     } catch (err) {
       console.error('Estimation failed:', err);
@@ -57,7 +58,7 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) 
         reader.readAsDataURL(file);
       });
       const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-      const result = await estimatePhosphateFromImage(base64, file.type || undefined);
+      const result = await estimatePhosphateFromImage(base64, file.type || undefined, modelProvider);
       setEstimate(result);
     } catch (err) {
       console.error('Image estimation failed:', err);
@@ -90,15 +91,17 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) 
         <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
         
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isEstimating}
-            className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-900/20 rounded-xl transition-colors"
-            title="Сфотографировать еду"
-          >
-            <Camera className="w-5 h-5" />
-          </button>
+          {supportsVision(modelProvider) && (
+            <button
+              disabled={isEstimating}
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="p-2 text-slate-400 hover:text-emerald-600 hover:bg-emerald-900/20 rounded-xl transition-colors"
+              title="Сфотографировать еду"
+            >
+              <Camera className="w-5 h-5" />
+            </button>
+          )}
           <button
             type="submit"
             disabled={isEstimating || !input.trim()}
@@ -108,13 +111,15 @@ export const FoodLogger: React.FC<FoodLoggerProps> = ({ onAdd, primaryMetric }) 
             <span className="hidden sm:inline">Оценить</span>
           </button>
         </div>
-        <input
-          type="file"
-          ref={fileInputRef}
-          onChange={handleImageUpload}
-          accept="image/*"
-          className="hidden"
-        />
+        {supportsVision(modelProvider) && (
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleImageUpload}
+            accept="image/*"
+            className="hidden"
+          />
+        )}
       </form>
 
       <AnimatePresence>

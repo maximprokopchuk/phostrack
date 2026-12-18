@@ -3,6 +3,11 @@ import { renderHook, act } from '@testing-library/react';
 import { useSettings } from './useSettings';
 
 describe('useSettings', () => {
+  it('falls back to a known model provider for invalid saved values', () => {
+    localStorage.setItem('phostrack_model_provider', 'invalid');
+    const { result } = renderHook(() => useSettings());
+    expect(result.current.modelProvider).toBe('llama');
+  });
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();

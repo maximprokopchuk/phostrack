@@ -6,6 +6,7 @@ import { estimatePhosphateFromImage } from '../services/nutritionService';
 vi.mock('../services/nutritionService', () => ({
   estimatePhosphate: vi.fn(),
   estimatePhosphateFromImage: vi.fn(),
+  supportsVision: vi.fn(() => true),
 }));
 
 describe('FoodLogger', () => {
@@ -22,7 +23,7 @@ describe('FoodLogger', () => {
 
     fireEvent.change(input, { target: { files: [file] } });
     await waitFor(() => {
-      expect(estimatePhosphateFromImage).toHaveBeenCalledWith('Zm9vZA==', 'image/png');
+      expect(estimatePhosphateFromImage).toHaveBeenCalledWith('Zm9vZA==', 'image/png', 'llama');
       expect(screen.getByTitle('Сфотографировать еду')).toBeEnabled();
     });
     fireEvent.change(input, { target: { files: [file] } });
